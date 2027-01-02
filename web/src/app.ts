@@ -33,7 +33,7 @@ import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
 import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
-import {androidTaskPagePort,readAndroidTaskPage} from "./android-task-page-cache.js";
+import {androidTaskPagePort,readAndroidTaskPage,readAndroidTaskDetail} from "./android-task-page-cache.js";
 import {androidLibraryPagePort,readAndroidLibraryPage} from "./android-library-page-cache.js";
 import {createTaskPageCache,createFolderPageCache,createDocumentPageCache,createEditableDocumentPageCache,createDocumentVersionCache,createTaskDetailCache,assertEmptyScoped304,taskDetailPageRoute,versionPageRoute,taskPageRoute,folderPageRoute,documentPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
 import { setupTaskNotifications } from "./task-notifications.js";
@@ -374,8 +374,9 @@ async function taskDetailRead<T>(route:string,signal?:AbortSignal):Promise<T>{
     return request===detachedTaskDetailRequest&&!signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
   };
   const taskId=Number(route.slice(route.lastIndexOf('/')+1)),native=(window as Window&{pharaTaskPageCache?:{readDetail?(id:number):Promise<{page:T;source:"live-200"|"live-304";serverScope:string;admittedRole:"reader"|"editor"}|undefined>}}).pharaTaskPageCache;
-  if(native?.readDetail&&Number.isSafeInteger(taskId)&&taskId>0&&current()){
-    const result=await native.readDetail(taskId).catch(()=>undefined);
+  const android=androidTaskPagePort();
+  if((native?.readDetail||android)&&Number.isSafeInteger(taskId)&&taskId>0&&current()){
+    const result=await (native?.readDetail?native.readDetail(taskId):readAndroidTaskDetail<T>(android!,taskId,signal)).catch(()=>undefined);
     if(!current())throw new DOMException("Request cancelled","AbortError");
     if(result&&result.serverScope===server&&result.admittedRole===role&&(result.source==="live-200"||result.source==="live-304"))return result.page;
   }

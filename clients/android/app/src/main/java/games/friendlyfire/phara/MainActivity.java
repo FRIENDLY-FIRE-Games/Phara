@@ -122,10 +122,11 @@ public final class MainActivity extends Activity {
         final CookieManager manager;
         final TaskPageLiveBroker.Binding initial;
         final String initialCookie;
+        final long taskId;
         final JavaScriptReplyProxy reply; final String requestId;
         volatile boolean cancelled;
-        PendingTaskPage(LiveTab item,JavaScriptReplyProxy reply,String requestId) throws Exception {
-            this.item=item;this.reply=reply;this.requestId=requestId;
+        PendingTaskPage(LiveTab item,JavaScriptReplyProxy reply,String requestId,long taskId) throws Exception {
+            this.item=item;this.reply=reply;this.requestId=requestId;this.taskId=taskId;
             manager=WebViewCompat.getProfile(item.view).getCookieManager();
             initial=captureUI();
             initialCookie=currentCookieUI();
@@ -145,7 +146,7 @@ public final class MainActivity extends Activity {
             if(!TaskPageCookieProof.exactRoute(item.server.origin,item.tab.id,item.tab.spaceId,url))
                 throw new SecurityException("cache-route");
             return new TaskPageLiveBroker.Binding(item.server.origin,item.server.profile,item.tab.id,url,item.badgeAccountId,
-                item.tab.spaceId,item.generation,manager);
+                item.tab.spaceId,item.generation,manager,taskId);
         }
         private String currentCookieUI(){
             if(!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))return null;
@@ -172,7 +173,7 @@ public final class MainActivity extends Activity {
             try {
                 if(pendingTaskPage!=this||!initial.same(captureUI())||!initialCookie.equals(cookie(initial)))return;
                 JSONObject message=newMessage("taskPageResult").put("id",requestId);
-                if(result!=null)message.put("page",new JSONObject(new String(result.body,java.nio.charset.StandardCharsets.UTF_8))).put("reused",result.reused).put("serverScope",result.serverScope);
+                if(result!=null)message.put("page",new JSONObject(new String(result.body,java.nio.charset.StandardCharsets.UTF_8))).put("reused",result.reused).put("serverScope",result.serverScope).put("taskId",result.taskId).put("admittedRole",result.admittedRole);
                 else message.put("page",JSONObject.NULL);
                 reply.postMessage(message.toString());
             }catch(Exception denied){/* fail closed */}
@@ -384,8 +385,10 @@ public final class MainActivity extends Activity {
         if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingWorkspacePersonalPage!=null)return;
         try{
             JSONObject request=new JSONObject(data);String id=request.optString("id");
-            if(request.length()!=2||!"read".equals(request.optString("action"))||!TaskPageRepresentation.uuid(id))return;
-            PendingTaskPage pending=new PendingTaskPage(item,reply,id);pendingTaskPage=pending;
+            if(!TaskPageRepresentation.uuid(id))return;
+            String action=request.optString("action");long taskId=0;
+            if("readDetail".equals(action)){Object raw=request.opt("taskId");if(request.length()!=3||!(raw instanceof Integer||raw instanceof Long)||!TaskPageRepresentation.positive(((Number)raw).longValue()))return;taskId=((Number)raw).longValue();}else if(!"read".equals(action)||request.length()!=2)return;
+            PendingTaskPage pending=new PendingTaskPage(item,reply,id,taskId);pendingTaskPage=pending;
             taskPageExecutor.execute(()->{
                 TaskPageLiveBroker.Result result=null;
                 try{if(!pending.cancelled&&!taskPageCacheFailed)result=new TaskPageLiveBroker(pending,new AndroidTaskPageValidator(),

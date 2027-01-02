@@ -85,6 +85,8 @@ grep -F 'PASS actual library AndroidKeyStore six fixed DTOs/namespace, saved man
 grep -F 'PASS actual library process-restart DTOs, tamper/cross-profile denial, exact namespace key/file removal and purge' "$work/cache.log"
 grep -F 'PASS Workspace personal navigation/inbox/unread synthetic prepare with real AndroidKeyStore conditional exact ETag and role/denial' "$work/cache.log"
 grep -F 'PASS Workspace personal navigation/inbox/unread synthetic restart with real AndroidKeyStore conditional exact ETag and role/denial' "$work/cache.log"
+grep -F 'PASS actual task detail DTO/role and nonexportable encrypted selected record plus raw changed-row delta reconstruction' "$work/cache.log"
+grep -F 'PASS actual task detail process restart, profile isolation, and exact task record removal' "$work/cache.log"
 echo 'ANDROID_CACHE_LOCAL_ONLY no remote authentication, no TLS trust change, no live 304, no microphone, no selected renderer/backend proof'
 '''
 Path(sys.argv[1]).write_text(source)

@@ -36,8 +36,8 @@ public final class TaskPageProviderStoreProbe extends Instrumentation {
             require(c.getPackageName().equals("games.friendlyfire.phara")&&Build.VERSION.SDK_INT==36&&BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED&&
                     (c.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0);
             new NativeUIAssets(c.getAssets());
-            if("prepare".equals(phase)){stage="provider";runOnMainSync(()->provider(c));stage="store-prepare";prepare(c);stage="library-prepare";libraryPrepare(c);}
-            else if("restart".equals(phase)){stage="store-restart";restart(c);stage="library-restart";libraryRestart(c);}
+            if("prepare".equals(phase)){stage="provider";runOnMainSync(()->provider(c));stage="store-prepare";prepare(c);stage="task-detail-prepare";taskDetailPrepare(c);stage="library-prepare";libraryPrepare(c);}
+            else if("restart".equals(phase)){stage="store-restart";restart(c);stage="task-detail-restart";taskDetailRestart(c);stage="library-restart";libraryRestart(c);}
             else throw new IllegalArgumentException("phase");
             MessengerHistoryBrokerFixture.run(c,phase);
             MessengerMemberListBrokerFixture.run(c,phase);
@@ -181,5 +181,25 @@ public final class TaskPageProviderStoreProbe extends Instrumentation {
         store.remove(a);require(!keys().containsAlias(libraryAlias(a))&&store.read(a)==null&&!libraryFile(c,a).exists());librarySame(store,b,5);
         require(store.invalidateAll());for(int i=0;i<6;i++){LibraryPageRepresentation.Scope v=libraryScope(ORIGIN,P1,i);require(!keys().containsAlias(libraryAlias(v))&&store.read(v)==null&&!libraryFile(c,v).exists());}require(!keys().containsAlias(libraryAlias(b))&&store.read(b)==null&&!libraryFile(c,b).exists());
         android.util.Log.i("PharaCacheFixture","PASS actual library process-restart DTOs, tamper/cross-profile denial, exact namespace key/file removal and purge");
+    }
+    private static byte[] detailBody(){return ("{\"id\":3,\"number\":\"FIX-3\",\"title\":\"Synthetic detached detail\",\"statusId\":1,\"status\":\"Open\",\"completed\":false,\"version\":1,\"assigneeId\":null,\"assigneeEmail\":null,\"archived\":false,\"kind\":\"task\",\"parentId\":null,\"assignedToMe\":false,\"createdByMe\":true,\"watching\":false,\"watchingManually\":false,\"dueDate\":null,\"overdue\":false,\"assigneePerson\":null,"+
+        "\"description\":\"Synthetic scalar description\",\"documents\":[{\"documentId\":2,\"title\":\"Synthetic linked document\"}],\"parent\":null,\"children\":[],\"blockers\":[],\"dependents\":[],\"notificationsMuted\":false,\"dateValues\":[],\"textValues\":[],\"numberValues\":[],\"checkboxValues\":[],\"listValues\":[],\"employeeValues\":[],\"descriptionMentions\":[],\"statuses\":[{\"id\":1,\"name\":\"Open\",\"start\":true,\"completed\":false}],\"history\":[{\"version\":1,\"title\":\"Fixture\",\"statusId\":1,\"status\":\"Open\",\"author\":\"Fixture\",\"authorPerson\":null,\"createdAt\":\"2027-01-02T00:00:00Z\",\"assigneeEmail\":null,\"descriptionChange\":{\"from\":\"\",\"to\":\"Synthetic scalar description\"}}],\"assignees\":[],\"attachments\":[{\"id\":1,\"name\":\"test.txt\",\"size\":10,\"preview\":false}],\"attachmentMaxBytes\":1048576}").getBytes(StandardCharsets.UTF_8);}
+    private static TaskPageRepresentation.Scope detailScope(String profile,long task){return new TaskPageRepresentation.Scope(ORIGIN,SCOPE,profile,7,7,task);}
+    private static TaskPageRepresentation.Record detailRecord(TaskPageRepresentation.Scope s)throws Exception{byte[] raw=detailBody();return new TaskPageRepresentation.Record(TaskPageRepresentation.exactTag(s,"editor",raw),raw);}
+    private static void detailSame(AndroidTaskPageStore store,TaskPageRepresentation.Scope s)throws Exception{TaskPageRepresentation.Record r=store.read(s);require(r!=null&&Arrays.equals(r.body,detailBody())&&"editor".equals(TaskPageRepresentation.admittedRole(s,r,new AndroidTaskPageValidator())));r.clear();}
+    private void taskDetailPrepare(Context c)throws Exception{
+        AndroidTaskPageStore store=new AndroidTaskPageStore(c);AndroidTaskPageValidator validator=new AndroidTaskPageValidator();TaskPageRepresentation.Scope a=detailScope(P1,3),b=detailScope(P2,3);TaskPageRepresentation.Record r=detailRecord(a);
+        require("editor".equals(TaskPageRepresentation.admittedRole(a,r,validator))&&!TaskPageRepresentation.exact(detailScope(P1,4),r,validator));
+        require(!validator.validDetail(new String(detailBody(),StandardCharsets.UTF_8).replace("\"descriptionMentions\":[]","\"descriptionMentions\":[{}]").getBytes(StandardCharsets.UTF_8),3));
+        require(store.write(a,r,()->{})&&store.write(b,detailRecord(b),()->{}));byte[] first=Files.readAllBytes(file(c,a).toPath());require(!contains(first,detailBody())&&store.write(a,r,()->{}));byte[] second=Files.readAllBytes(file(c,a).toPath());require(!Arrays.equals(Arrays.copyOfRange(first,4,16),Arrays.copyOfRange(second,4,16)));
+        SecretKey key=(SecretKey)keys().getKey(alias(a),null);require(key!=null&&key.getEncoded()==null&&"AES".equals(key.getAlgorithm()));detailSame(store,a);detailSame(store,b);require(store.read(detailScope(P1,4))==null);same(store.read(scope(ORIGIN,P1,7,7)),scope(ORIGIN,P1,7,7));
+        byte[] old="{\"tasks\":[{\"id\":1}],\"board\":{\"cards\":[{\"id\":1,\"text\":\"old\"}]}}".getBytes(StandardCharsets.UTF_8),wire="{\"version\":1,\"parts\":[\"{\\\"tasks\\\":[\",\"],\\\"board\\\":{\\\"cards\\\":[\",\"]}}\"],\"tasks\":[{\"id\":\"1\"}],\"cards\":[{\"id\":\"1\",\"body\":\"{\\\"id\\\":1,\\\"text\\\":\\\"new\\\"}\"}]}".getBytes(StandardCharsets.UTF_8);
+        require(TaskPageDelta.hints(old)!=null&&Arrays.equals(TaskPageDelta.reconstruct(old,wire),"{\"tasks\":[{\"id\":1}],\"board\":{\"cards\":[{\"id\":1,\"text\":\"new\"}]}}".getBytes(StandardCharsets.UTF_8)));
+        android.util.Log.i("PharaCacheFixture","PASS actual task detail DTO/role and nonexportable encrypted selected record plus raw changed-row delta reconstruction");
+    }
+    private void taskDetailRestart(Context c)throws Exception{
+        AndroidTaskPageStore store=new AndroidTaskPageStore(c);TaskPageRepresentation.Scope a=detailScope(P1,3),b=detailScope(P2,3);detailSame(store,a);detailSame(store,b);
+        byte[] orig=Files.readAllBytes(file(c,a).toPath()),other=Files.readAllBytes(file(c,b).toPath());Files.write(file(c,b).toPath(),orig);require(store.read(b)==null);Files.write(file(c,b).toPath(),other);detailSame(store,b);store.remove(a);require(!keys().containsAlias(alias(a))&&store.read(a)==null&&!file(c,a).exists());detailSame(store,b);store.remove(b);require(!keys().containsAlias(alias(b))&&store.read(b)==null&&!file(c,b).exists());
+        android.util.Log.i("PharaCacheFixture","PASS actual task detail process restart, profile isolation, and exact task record removal");
     }
 }
