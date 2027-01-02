@@ -110,6 +110,8 @@ public final class MainActivity extends Activity {
     private final ExecutorService saveExecutor=Executors.newSingleThreadExecutor();
     private PendingSave pendingSave; private boolean saveWriting;
     private final ExecutorService taskPageExecutor=(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)?Executors.newSingleThreadExecutor():null;
+    private CalendarBridge calendar;
+    private CalendarBridge calendarBridge(){if(calendar==null)calendar=new CalendarBridge(this);return calendar;}
     private PendingTaskPage pendingTaskPage;
     private PendingMessengerHistory pendingMessengerHistory;
     private PendingMessengerMemberList pendingMessengerMemberList;
@@ -1070,6 +1072,9 @@ public final class MainActivity extends Activity {
                     WebViewCompat.addWebMessageListener(view,"pharaWorkspaceInboxAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{if(validFrame(item,sender,origin,main))handleWorkspacePersonalPage(item,message.getData(),reply,WorkspacePersonalPageCrypto.Lane.INBOX);});
                     WebViewCompat.addWebMessageListener(view,"pharaWorkspaceUnreadInboxAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{if(validFrame(item,sender,origin,main))handleWorkspacePersonalPage(item,message.getData(),reply,WorkspacePersonalPageCrypto.Lane.UNREAD);});
                 }
+                if(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED&&bundledUI!=null&&!legacy&&multiProfile)WebViewCompat.addWebMessageListener(view,"pharaCalendarAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
+                    if(validFrame(item,sender,origin,main))calendarBridge().handle(server.origin,server.profile,item.cookies,()->item.alive&&!disposed,message.getData(),reply);
+                });
                 WebViewCompat.addWebMessageListener(view,"pharaShellAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleShell(item,message.getData(),reply);
                 });
@@ -1127,7 +1132,7 @@ public final class MainActivity extends Activity {
             }else if("openExternal".equals(action)){
                 openExternal(item,request.optString("url"));
             }else if("sessionEnded".equals(action)&&item.shell!=null){
-                item.server.clearDisplay(null);invalidateTaskPageCache();cancelSave(item);revokeVoice(item);item.signedIn=false;item.badgeAccountId=0;item.generation++;item.clearEmoji();
+                item.server.clearDisplay(null);invalidateTaskPageCache();calendarBridge().purge(item.server.origin,item.server.profile);cancelSave(item);revokeVoice(item);item.signedIn=false;item.badgeAccountId=0;item.generation++;item.clearEmoji();
                 for(LiveTab other:live.values())if(other!=item&&other.server==item.server){cancelSave(other);revokeVoice(other);other.signedIn=false;other.badgeAccountId=0;other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}
                 save();if(item.server.id.equals(registry.active))renderToolbar();
             }
@@ -1248,7 +1253,7 @@ public final class MainActivity extends Activity {
                 prepareTabs(targets,allowed->{if(!allowed){toast("Сначала сохраните изменения.");return;}
                     boolean legacy=NativeRegistry.LEGACY.equals(server.profile);
                     if(legacy){registry.legacyClearPending=true;save();for(LiveTab target:targets)target.view.clearCache(true);}
-                    invalidateTaskPageCache();for(LiveTab target:targets)destroyView(target);registry.servers.remove(server);validated.remove(server.id);
+                    invalidateTaskPageCache();calendarBridge().purge(server.origin,server.profile);for(LiveTab target:targets)destroyView(target);registry.servers.remove(server);validated.remove(server.id);
                     if(!legacy)registry.deletePending.add(server.profile);registry.active=registry.servers.isEmpty()?null:registry.servers.get(0).id;save();retryProfileDeletion();if(legacy)clearLegacy();
                     NativeRegistry.Server next=registry.server(registry.active);if(next==null)chooser();else selectServer(next);
                 });
@@ -1284,5 +1289,5 @@ public final class MainActivity extends Activity {
     @Override protected void onPause(){cancelTaskPage(null);dismissContextPopup(false);cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){super.onPause();return;}if(pendingSave!=null&&!pendingSave.picking)cancelSave(null);badgePaused=true;handler.removeCallbacks(badgeTick);clearBadges();if(registry!=null&&tabs!=null)renderToolbar();flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
     @Override protected void onResume(){super.onResume();badgePaused=false;if(visible!=null)visible.view.onResume();if(registry!=null)renderToolbar();}
     @Override public void onBackPressed(){if(contextPopup!=null){dismissContextPopup(true);return;}if(tabDrag!=null&&tabDrag.dragging){cancelTabDrag(true);return;}if(bundleFailed){finish();return;}if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}
-    @Override protected void onDestroy(){cancelTaskPage(null);if(taskPageExecutor!=null)taskPageExecutor.shutdownNow();if(libraryPageExecutor!=null)libraryPageExecutor.shutdownNow();dismissContextPopup(false);cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){saveExecutor.shutdownNow();disposed=true;discovery.shutdownNow();badgeExecutor.shutdownNow();super.onDestroy();return;}cancelSave(null);saveExecutor.shutdown();disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
+    @Override protected void onDestroy(){if(calendar!=null)calendar.close();cancelTaskPage(null);if(taskPageExecutor!=null)taskPageExecutor.shutdownNow();if(libraryPageExecutor!=null)libraryPageExecutor.shutdownNow();dismissContextPopup(false);cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){saveExecutor.shutdownNow();disposed=true;discovery.shutdownNow();badgeExecutor.shutdownNow();super.onDestroy();return;}cancelSave(null);saveExecutor.shutdown();disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
 }

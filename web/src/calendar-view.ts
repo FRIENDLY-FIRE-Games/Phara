@@ -1,6 +1,6 @@
 // The calendar screen: the toolbar, loading, and every change that starts on the grid or the side panel.
 import type { CalendarCategories, CalendarRange, CalendarSession } from "./calendar-api.js";
-import type { CalendarHost } from "./calendar-cache.js";
+import { calendarHost } from "./calendar-host.js";
 import { createCalendarSettle } from "./calendar-resolve.js";
 import { createCalendarSync } from "./calendar-sync.js";
 import { openCalendarCategory } from "./calendar-category.js";
@@ -24,7 +24,7 @@ const same = (a: Schedule, b: Schedule) => a.startDate === b.startDate && a.endD
 
 export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
   // Only the apps have a host for the copy on the device.
-  const sync = createCalendarSync(session, (window as Window & { pharaCalendar?: CalendarHost }).pharaCalendar,
+  const sync = createCalendarSync(session, calendarHost(),
     createCalendarSettle((text, choices) => askCalendar("Изменение не отправлено", text, choices)));
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const today = () => dayDate(Math.floor(wallClock(Date.now(), zone) / DAY));

@@ -1,12 +1,12 @@
 // The stored calendar, shown alone when an app starts without a network. The rest of the workspace
 // stays closed until the server confirms the sign-in.
-import type { CalendarHost } from "./calendar-cache.js";
 import { element } from "./calendar-grid.js";
+import { calendarHost } from "./calendar-host.js";
 import { mountCalendarView } from "./calendar-view.js";
 import { nativeSessionHeaders } from "./native-session.js";
 
 export function setupOfflineCalendar(reconnect: () => void) {
-  const host = (window as Window & { pharaCalendar?: CalendarHost }).pharaCalendar;
+  const host = calendarHost();
   let accountId: number | undefined, epoch = 0;
   let screen: HTMLElement | undefined, view: ReturnType<typeof mountCalendarView> | undefined;
 
