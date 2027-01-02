@@ -5,6 +5,8 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 MANIFEST=ROOT/'deploy/schema-guards/verified-74-13-controller-promotion.json'
 OLD_GATE=ROOT/'deploy/schema-guards/historical-72-11-release-schema-gate.py'
 MANIFEST_SHA='6f3c6443d35f0ae456e1b8644ad130c129c6d04fc5a33635f7d86470ae939f62'
+DISCUSSION=ROOT/'deploy/schema-guards/discussion-controller-successor/manifest.json'
+DISCUSSION_SHA='a81a78f4c28703790733dd6cc29c909fb83a989c1d72531fdfc64ec8440c6490'
 FILES={'deploy/messenger-vps.sh','deploy/presence-private-managed-transition.py','deploy/release-schema-gate.py','deploy/voice-regular-managed-executor.py'}
 
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -12,9 +14,12 @@ class ExactPromotedController(unittest.TestCase):
     def test_exact_manifest_and_canonical_target_sources(self):
         raw=MANIFEST.read_bytes();self.assertEqual(sha(raw),MANIFEST_SHA)
         plan=json.loads(raw);self.assertEqual(plan['oldSchema'],{'workspace':72,'messenger':11});self.assertEqual(plan['targetSchema'],{'workspace':74,'messenger':13});self.assertEqual(set(plan['files']),FILES)
+        successor_raw=DISCUSSION.read_bytes();self.assertEqual(sha(successor_raw),DISCUSSION_SHA);successor=json.loads(successor_raw);changes=successor['files'];self.assertEqual(set(changes),{'deploy/messenger-vps.sh','deploy/voice-regular-managed-executor.py','deploy/presence-private-managed-adapter.py'});self.assertEqual(successor['schema'],plan['targetSchema'])
         for name,entry in plan['files'].items():
             with self.subTest(name=name):
-                self.assertEqual(set(entry),{'old','source','target'});self.assertEqual(entry['source'],'deploy/schema-guards/paired-74-13-promoted-controller/'+pathlib.Path(name).name);self.assertNotEqual(entry['old'],entry['target']);self.assertEqual(sha((ROOT/name).read_bytes()),entry['target'])
+                self.assertEqual(set(entry),{'old','source','target'});self.assertEqual(entry['source'],'deploy/schema-guards/paired-74-13-promoted-controller/'+pathlib.Path(name).name);self.assertNotEqual(entry['old'],entry['target']);self.assertEqual(changes[name]['old'],entry['target']) if name in changes else self.assertEqual(sha((ROOT/name).read_bytes()),entry['target'])
+        for name,change in changes.items():
+            self.assertEqual(change['source'],'deploy/schema-guards/discussion-controller-successor/'+pathlib.Path(name).name);self.assertNotEqual(change['old'],change['new']);self.assertEqual(sha((ROOT/name).read_bytes()),change['new']);self.assertEqual(sha((ROOT/change['source']).read_bytes()),change['new'])
         self.assertEqual(sha(OLD_GATE.read_bytes()),plan['files']['deploy/release-schema-gate.py']['old'])
     def test_actual_fixed_gate_commands_and_historical_pin(self):
         gate=ROOT/'deploy/release-schema-gate.py'

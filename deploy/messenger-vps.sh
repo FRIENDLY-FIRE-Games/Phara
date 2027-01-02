@@ -54,8 +54,8 @@ try:
     ids={'PHARA_PLATFORM_SIGNING_KEY_ID','PHARA_IDENTITY_WEBHOOK_KEY_ID'}
     previous=(('PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID','PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY','PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL'),('PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID','PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY','PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL'))
     required={scope}|passwords|keys|ids
-    allowed=required|{key for group in previous for key in group}|{"PHARA_MESSENGER_ATTACHMENTS_ENABLED","PHARA_MESSENGER_CHANNEL_INFO_ENABLED"}
-    for feature in ("PHARA_MESSENGER_ATTACHMENTS_ENABLED","PHARA_MESSENGER_CHANNEL_INFO_ENABLED"):
+    allowed=required|{key for group in previous for key in group}|{"PHARA_MESSENGER_ATTACHMENTS_ENABLED","PHARA_MESSENGER_CHANNEL_INFO_ENABLED","PHARA_MESSENGER_DISCUSSIONS_ENABLED"}
+    for feature in ("PHARA_MESSENGER_ATTACHMENTS_ENABLED","PHARA_MESSENGER_CHANNEL_INFO_ENABLED","PHARA_MESSENGER_DISCUSSIONS_ENABLED"):
         if values.get(feature,"false") not in {"true","false"}:raise ValueError()
     if not required<=values.keys()<=allowed: raise ValueError()
     if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',values[scope]) or values[scope]=='00000000-0000-0000-0000-000000000000': raise ValueError()
@@ -208,6 +208,18 @@ messenger_compose_setup() {
   # the base .env may activate this independently reviewed capability.
   PHARA_MESSENGER_CHANNEL_INFO_ENABLED=$(sed -n 's/^PHARA_MESSENGER_CHANNEL_INFO_ENABLED=//p' .messenger.env)
   export PHARA_MESSENGER_CHANNEL_INFO_ENABLED="${PHARA_MESSENGER_CHANNEL_INFO_ENABLED:-false}"
+  # Discussion list/follow capability is independent of quiet delivery.
+  PHARA_MESSENGER_DISCUSSIONS_ENABLED=$(sed -n 's/^PHARA_MESSENGER_DISCUSSIONS_ENABLED=//p' .messenger.env)
+  export PHARA_MESSENGER_DISCUSSIONS_ENABLED="${PHARA_MESSENGER_DISCUSSIONS_ENABLED:-false}"
+  if [[ "$PHARA_MESSENGER_DISCUSSIONS_ENABLED" == true ]]; then
+    [[ ! -e .schema-maintenance.transition && ! -L .schema-maintenance.transition && ! -e .schema-maintenance.recovery && ! -L .schema-maintenance.recovery ]] || messenger_fail 'Discussions must stay off during numbered maintenance.'
+    messenger_marker .messenger.enabled || messenger_fail 'Discussions require an existing enabled Messenger release.'
+    local discussion_query discussion_exact
+    [[ -f deploy/release-schema-gate.py && ! -L deploy/release-schema-gate.py && $(python3 -B -I deploy/release-schema-gate.py messenger-label) == M013 ]] || messenger_fail 'Discussions require reviewed Messenger13.'
+    discussion_query=$(python3 -B -I deploy/release-schema-gate.py messenger-sql) || messenger_fail 'Discussions schema pin unavailable.'
+    discussion_exact=$("${messenger_active[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' messenger-postgres psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara_messenger_bootstrap -d messenger -c "$discussion_query" </dev/null 2>/dev/null) || messenger_fail 'Discussions exact Messenger13 ledger unavailable.'
+    [[ "$discussion_exact" == t ]] || messenger_fail 'Discussions require exact live Messenger13.'
+  fi
   if [[ "$PHARA_MESSENGER_CHANNEL_INFO_ENABLED" == true ]]; then
     [[ ! -e .schema-maintenance.transition && ! -L .schema-maintenance.transition && ! -e .schema-maintenance.recovery && ! -L .schema-maintenance.recovery ]] || messenger_fail 'Channel Info must stay off during numbered maintenance.'
     messenger_marker .messenger.enabled || messenger_fail 'Channel Info requires an existing enabled Messenger release.'

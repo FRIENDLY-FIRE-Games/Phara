@@ -165,8 +165,23 @@ def channel_info_setting():
         ledger()
     return value
 
+def discussion_setting():
+    # Only the owned, bounded private .messenger.env can activate discussions.
+    raw=smallfile(ROOT/'.messenger.env',0o600);need(len(raw)<=16384,'discussion-config-size')
+    try: lines=raw.decode('ascii').splitlines()
+    except UnicodeError:raise Refusal('discussion-config') from None
+    key='PHARA_MESSENGER_DISCUSSIONS_ENABLED'
+    matched=[line for line in lines if re.match(r'^\s*(?:export\s+)?'+key+r'\s*=',line)]
+    need(len(matched)<=1 and all(line in (key+'=true',key+'=false') for line in matched),'discussion-config')
+    value=matched[0].split('=',1)[1] if matched else 'false'
+    if value=='true':
+        need(exists('.messenger.enabled') and not any(exists(n) for n in ('.schema-maintenance.transition','.schema-maintenance.recovery')),'discussion-maintenance-off')
+        need(schema_gate().ordinary_pin()=={'workspace':74,'messenger':13},'discussion-schema-pin')
+        ledger()
+    return value
+
 def compose(release,enabled,*args,source=None):
-    env=dict(DIRECT);env['PHARA_IMAGE']='phara:'+release;env['PHARA_MESSENGER_CHANNEL_INFO_ENABLED']=channel_info_setting()
+    env=dict(DIRECT);env['PHARA_IMAGE']='phara:'+release;env['PHARA_MESSENGER_CHANNEL_INFO_ENABLED']=channel_info_setting();env['PHARA_MESSENGER_DISCUSSIONS_ENABLED']=discussion_setting()
     a=['/usr/bin/docker','compose','--project-name','phara','--project-directory',str(ROOT),'--env-file','.env','--env-file','.messenger.env']
     if enabled: a+=['--env-file',str(ENV)]
     base=ROOT if source is None else source
