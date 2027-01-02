@@ -20,9 +20,9 @@ old_owner=[i for i,line in enumerate(a) if marker_owner in line and 'VALUES(73)'
 old_writer=[i for i,line in enumerate(a) if marker_writer in line and 'VALUES(12)' in line and line.endswith('| writer')]
 assert len(old_owner)==len(old_writer)==1 and old_writer[0]==old_owner[0]+1, 'expected one adjacent exact paired registry block'
 a[old_owner[0]:old_writer[0]+1]=[
-  '  "${base[@]}" run --rm --no-deps --entrypoint /usr/local/bin/phara-next -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78 -e PHARA_WORKSPACE_M074_APPROVAL=f99ed3ede4cff15890fb6576f29ca1abd47ea9ffb7f85c2e5620fc01e0fc3149 migrate migrate',
+  '  "${base[@]}" run --rm --no-deps --entrypoint /usr/local/bin/phara-next -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78 -e PHARA_WORKSPACE_M074_APPROVAL=f99ed3ede4cff15890fb6576f29ca1abd47ea9ffb7f85c2e5620fc01e0fc3149 -e PHARA_WORKSPACE_M075_APPROVAL=608fe516facfc63c2099f8f5aea195532e58029a8a4d96f6f6dc7d73cdc138df migrate migrate',
   '  "${overlay[@]}" run --rm --no-deps --entrypoint /usr/local/bin/phara-messenger-next -e PHARA_MESSENGER_M012_APPROVAL=3ed7f0cb1394091b119568eeb7d6512fd94fc56a6960c55b3c2e325e7e714f85 -e PHARA_MESSENGER_M013_APPROVAL=247bf7cf436f70b45f22f029f5a27ae59af1c4e3c0222213aefc6070ada714dd messenger-migrate migrate',
-  '  [[ $(owner -c "SELECT max(version) FROM phara_schema_migrations") == 74 ]]',
+  '  [[ $(owner -c "SELECT max(version) FROM phara_schema_migrations") == 75 ]]',
   '  [[ $(writer -c "SELECT max(version) FROM messenger_schema_migrations") == 13 ]]',
   '  owner -c "COMMENT ON DATABASE phara IS \'phara-signed-fence-synthetic-fixture\'"',
   '  "${overlay[@]}" exec -T -e PGPASSWORD="$PHARA_MESSENGER_BOOTSTRAP_PASSWORD" messenger-postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger_bootstrap -d messenger -c "COMMENT ON DATABASE messenger IS \'phara-signed-fence-synthetic-fixture\'"'

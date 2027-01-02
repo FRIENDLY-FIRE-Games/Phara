@@ -78,6 +78,7 @@ jobs:
                 PHARA_WORKSPACE_M072_APPROVAL: 31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02
                 PHARA_WORKSPACE_M073_APPROVAL: be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78
                 PHARA_WORKSPACE_M074_APPROVAL: f99ed3ede4cff15890fb6576f29ca1abd47ea9ffb7f85c2e5620fc01e0fc3149
+                PHARA_WORKSPACE_M075_APPROVAL: 608fe516facfc63c2099f8f5aea195532e58029a8a4d96f6f6dc7d73cdc138df
           EOF
           compose=(docker compose --project-name "$project" --project-directory "$work" --env-file "$work/fixture.env" -f "$work/compose.yaml" -f "$work/workspace-owner.fixture.yaml" -f "$work/grouped-migrations.fixture.yaml")
           base=("${compose[@]}" -f "$work/old.yaml")
@@ -91,7 +92,7 @@ jobs:
           "${base[@]}" up -d --wait postgres
           workspace_owner_fixture_bootstrap
           "${base[@]}" up -d --wait
-          [[ $("${base[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara -c 'SELECT max(version) FROM phara_schema_migrations') == 74 ]]
+          [[ $("${base[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara -c 'SELECT max(version) FROM phara_schema_migrations') == 75 ]]
           "${compose[@]}" -f "$work/old.yaml" exec -T postgres psql -U phara -d phara -Atc 'SHOW server_version' | grep -q '^17.11'
           "${compose[@]}" -f "$work/old.yaml" exec -T caddy caddy version | grep -q '^v2.11.8'
           for i in $(seq 1 30); do
