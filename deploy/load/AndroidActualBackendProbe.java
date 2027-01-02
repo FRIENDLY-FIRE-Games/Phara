@@ -25,13 +25,13 @@ import javax.crypto.SecretKey;
 public final class AndroidActualBackendProbe extends Instrumentation {
     private static final String ORIGIN="https://localhost:19443",WRONG="https://localhost:19444";
     private static final String WTAB="11111111-1111-4111-8111-111111111111",MTAB="22222222-2222-4222-8222-222222222222";
-    private Bundle args;private String stage="start";private Activity activity;private WebView view;private String readerRegistry;
+    private Bundle args;private String stage="start",detail="none",portObservation="none";private Activity activity;private WebView view;private String readerRegistry;
     private static void need(boolean b){if(!b)throw new IllegalStateException("actual-backend-fixture");}
     @Override public void onCreate(Bundle a){super.onCreate(a);args=a;start();}
     @Override public void onStart(){
         Bundle out=new Bundle();
         try{run();out.putString("stream","\nPASS actual installed Android bundled selected renderer backend phase="+args.getString("phase")+"\n");finish(Activity.RESULT_OK,out);}
-        catch(Throwable e){out.putString("stream","\nANDROID_ACTUAL_BACKEND_FAILED stage="+stage+" class="+e.getClass().getSimpleName()+"\n");finish(Activity.RESULT_CANCELED,out);}
+        catch(Throwable e){out.putString("stream","\nANDROID_ACTUAL_BACKEND_FAILED phase="+args.getString("phase")+" stage="+stage+" detail="+detail+" class="+e.getClass().getSimpleName()+"\n");finish(Activity.RESULT_CANCELED,out);}
     }
     private static WebView search(View root){
         if(root instanceof WebView&&root.isShown())return (WebView)root;
@@ -60,19 +60,19 @@ public final class AndroidActualBackendProbe extends Instrumentation {
         String id=UUID.randomUUID().toString();
         String boot="(()=>{const p=window["+JSONObject.quote(port)+"];if(!p||p.onmessage)return false;window.__pharaFixtureResult=null;"
             +"const id="+JSONObject.quote(id)+";const handler=e=>{try{const r=JSON.parse(e.data);if(r.id!==id)return;window.__pharaFixtureResult=JSON.stringify(r);if(p.onmessage===handler)p.onmessage=null;}catch{} };window.__pharaFixtureHandler=handler;p.onmessage=handler;p.postMessage(JSON.stringify({action:"+JSONObject.quote(action)+",id}));return true;})()";
-        if(!Boolean.TRUE.equals(eval(boot)))return null;
+        if(!Boolean.TRUE.equals(eval(boot))){portObservation="absent-or-busy";return null;}
         for(int i=0;i<100;i++){
-            Object v=eval("window.__pharaFixtureResult");if(v instanceof String){JSONObject o=new JSONObject((String)v);need(id.equals(o.getString("id")));return o;}pause();
+            Object v=eval("window.__pharaFixtureResult");if(v instanceof String){JSONObject o=new JSONObject((String)v);need(id.equals(o.getString("id")));portObservation="correlated";return o;}pause();
         }
         // Separate test driver callback only; do not touch the renderer's native app handler.
-        eval("(()=>{const p=window["+JSONObject.quote(port)+"];if(p&&p.onmessage===window.__pharaFixtureHandler)p.onmessage=null;return true})()");return null;
+        eval("(()=>{const p=window["+JSONObject.quote(port)+"];if(p&&p.onmessage===window.__pharaFixtureHandler)p.onmessage=null;return true})()");portObservation="no-correlated-reply";return null;
     }
     private JSONObject waitPort(String port,boolean deny)throws Exception{return waitPort(port,"read",deny);}
     private JSONObject waitPort(String port,String action,boolean deny)throws Exception{
         for(int i=0;i<8;i++){JSONObject r=readPort(port,action);
-            if(r!=null){Object page=r.opt("page");Object channels=r.opt("channels");boolean actual=(page instanceof JSONObject||channels instanceof JSONArray);if(deny&&!actual)return r;if(!deny&&actual)return r;}
+            if(r!=null){Object page=r.opt("page");Object channels=r.opt("channels");boolean actual=(page instanceof JSONObject||channels instanceof JSONArray);if(deny&&!actual)return r;if(!deny&&actual)return r;portObservation=actual?"unexpected-page":"typed-null";}
             Thread.sleep(500);
-        }throw new IllegalStateException("native result missing");
+        }detail="port-"+portObservation;throw new IllegalStateException("native result missing");
     }
     private void verifyTLS()throws Exception{
         HttpsURLConnection good=(HttpsURLConnection)new URL(ORIGIN+"/api/client-info").openConnection();good.setConnectTimeout(5000);good.setReadTimeout(5000);good.setInstanceFollowRedirects(false);
@@ -109,12 +109,25 @@ public final class AndroidActualBackendProbe extends Instrumentation {
         need(ui(()->{Profile p=WebViewCompat.getProfile(view);CookieManager m=p.getCookieManager();return profile.equals(p.getName())&&("__Host-phara_session="+token).equals(TaskPageCookieProof.current(ORIGIN,m.getCookie(ORIGIN+"/"),CookieManagerCompat.getCookieInfo(m,ORIGIN+"/")));}));
     }
     private void navigate(String url)throws Exception{ui(()->{view.loadUrl(url);return null;});waitPage(url);}
+    // Select through real exposed ordinary controls, never mutate history,
+    // saved renderer state, registry or the current authorization to force a route.
+    private void clickVisible(String selector)throws Exception{
+        String js="(()=>{const b=document.querySelector("+JSONObject.quote(selector)+");if(!b||b.disabled||!b.getClientRects().length||getComputedStyle(b).visibility!=='visible')return false;b.click();return true;})()";
+        for(int i=0;i<200;i++){if(Boolean.TRUE.equals(eval(js)))return;pause();}
+        detail="ordinary-control-not-visible";throw new IllegalStateException("control not available");
+    }
     private void library(String base,String suffix,String action,String route,String scope,boolean restart)throws Exception{
-        stage="selected-library-"+action+"-"+suffix.length();navigate(base+suffix);
-        JSONObject r=waitPort("pharaLibraryPageAndroid",action,false);
-        need(scope.equals(r.getString("serverScope"))&&route.equals(r.getString("route"))&&r.getJSONObject("page")!=null);
-        if(restart)need(r.getBoolean("reused"));
-        if(args.getString("phase").endsWith("changed")){String text=r.getJSONObject("page").toString();if(route.endsWith("/library"))need(text.contains("Synthetic cached folder updated"));if(route.matches(".*/documents/[0-9]+"))need(text.contains("Synthetic cached document updated"));}
+        stage="selected-library-"+action+"-"+suffix.length();detail="navigate";navigate(base+suffix);
+        libraryCurrent(base+suffix,action,route,scope,restart);
+    }
+    private void libraryCurrent(String expected,String action,String route,String scope,boolean restart)throws Exception{
+        detail="current-selected-frame";waitPage(expected);
+        detail="port";portObservation="none";JSONObject r=waitPort("pharaLibraryPageAndroid",action,false);
+        detail="server-scope";need(scope.equals(r.getString("serverScope")));
+        detail="route";need(route.equals(r.getString("route")));need(r.getJSONObject("page")!=null);
+        detail="restart-reuse";if(restart)need(r.getBoolean("reused"));
+        detail="changed-content";if(args.getString("phase").endsWith("changed")){String text=r.getJSONObject("page").toString();if(route.endsWith("/library")||route.contains("/library?folder="))need(text.contains("Synthetic cached folder updated"));if(route.matches(".*/documents/[0-9]+"))need(text.contains("Synthetic cached document updated"));}
+        detail="none";
     }
     private void denied(String route,String token,long account)throws Exception{
         // Independently verify an actual current backend denial using the fixture's real
@@ -221,9 +234,20 @@ public final class AndroidActualBackendProbe extends Instrumentation {
                 String base=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB,route="/api/spaces/"+space;
                 library(base,"","read",route+"/library",serverScope,restart);
                 library(base,"","readTree",route+"/library/tree?kind=root",serverScope,restart);
-                library(base,"&folder="+folder,"read",route+"/library?folder="+folder,serverScope,restart);
+                // The ordinary boot parser accepts a document deep link, not
+                // a folder-only link. Follow the actual document (which also
+                // loads its parent folder) and close it using the ordinary UI.
                 library(base,"&document="+document,"read",route+"/documents/"+document,serverScope,restart);
+                stage="selected-library-parent-folder";detail="ordinary-close-document";clickVisible("#close-document");
+                libraryCurrent(base+"&folder="+folder,"read",route+"/library?folder="+folder,serverScope,restart);
                 library(base,"&document="+document+"&version="+version,"read",route+"/documents/"+document+"/versions/"+version,serverScope,restart);
+                // Leave the reader's current ordinary tab at the unambiguous
+                // space root before the next process start; encrypted records
+                // remain intact. This is normal UI navigation, not a reset.
+                stage="selected-library-return-root";detail="ordinary-close-document";clickVisible("#close-document");
+                detail="parent-selected";waitPage(base+"&folder="+folder);
+                detail="ordinary-folder-up";clickVisible("#workspace-folder-up");
+                detail="root-selected";waitPage(base);detail="none";
             }else{
                 stage="selected-messenger-history";JSONObject history=waitPort("pharaMessengerHistoryAndroid",false);
                 need(history.getLong("accountId")==account&&serverScope.equals(history.getString("serverScope"))&&channel.equals(history.getString("channelId")));
