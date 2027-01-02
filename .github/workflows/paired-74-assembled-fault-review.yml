@@ -1,0 +1,60 @@
+name: Paired 74/13 assembled launcher fault boundary (isolated review)
+on:
+  push:
+    branches:
+      - dev-check/paired-74-preoutage-render-2027-01-02
+permissions:
+  contents: read
+jobs:
+  assembled-fault:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact source and disposable hosted fixture boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_ACTIONS" = true
+          test ! -e /opt/phara
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}" && test -z "${GH_TOKEN:-}"
+          product=68b36b4b2d72923ca9c454cbac37bca35e4c47ee561f8924dd3b71f727e02e24
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = bea8f0777547346f76287c8883f8edf677434f66e90b31bbd2f4675b237b0305
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-74-assembled-fault-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          umask 077
+          receipt="$RUNNER_TEMP/paired-74-assembled-public-receipt.py"
+          test ! -e "$receipt"
+          git show c5d693a358b6bb33d6e3a6de71f78bc106147a8c91c770c4a1755544d0770505:deploy/schema-backup-receipt.py > "$receipt"
+          printf '%s  %s\n' f075bb7d6a867146293646635fb9d86e628c4abcbaf033b228e26ab56a09c92f "$receipt" | sha256sum --strict -c
+      - name: Exact maintenance-scoped render regression
+        shell: bash
+        run: python3 -B deploy/schema-guards/test-paired-74-13-preoutage-render-review.py
+      - name: Actual launcher fork, owner drop and original FD9 with two synthetic fault witnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e /opt/phara
+          test -z "${DOCKER_HOST:-}" && test -z "${SSH_AUTH_SOCK:-}" && test -z "${GH_TOKEN:-}"
+          receipt="$RUNNER_TEMP/paired-74-assembled-public-receipt.py"
+          hostns=$(readlink /proc/self/ns/mnt)
+          fixture="$GITHUB_WORKSPACE/deploy/schema-guards/test-paired-74-13-streamlined-assembled-fault-hosted.py"
+          for case in pre-sql post-sql; do
+            sudo -n env PHARA_ASSEMBLED_FIXTURE=1 PHARA_HOST_MOUNT_NAMESPACE="$hostns" PHARA_ROOT_BUNDLE_RECEIPT="$receipt" PHARA_FAULT_CASE="$case" PHARA_FIXTURE_SCRIPT="$fixture" /usr/bin/unshare --mount --propagation private /bin/bash -c '
+              set -euo pipefail
+              test "$(readlink /proc/self/ns/mnt)" != "$PHARA_HOST_MOUNT_NAMESPACE"
+              test ! -e /opt/phara
+              /usr/bin/mount -t tmpfs -o mode=0755,size=16m tmpfs /opt
+              printf "%s\n" disposable-private-mount > /opt/.phara-controller-fixture
+              /usr/bin/python3 -IB "$PHARA_FIXTURE_SCRIPT" "$PHARA_FAULT_CASE"
+            ' | tee "$RUNNER_TEMP/paired-74-assembled-$case.log"
+            grep -Fx "PASS assembled $case fixture: actual launcher/fork/owner/FD9/private socket, synthetic $(if [ "$case" = pre-sql ]; then printf '%s' 'exact old recovery witness and resource restoration'; else printf '%s' 'durable SQL claim sticky; no old start or retry'; fi); no human approval or production acceptance" "$RUNNER_TEMP/paired-74-assembled-$case.log"
+            test ! -e /opt/phara
+          done
+          printf '%s\n' 'PASS isolated assembled launcher fault paths (synthetic service witnesses only; no production admission)'
