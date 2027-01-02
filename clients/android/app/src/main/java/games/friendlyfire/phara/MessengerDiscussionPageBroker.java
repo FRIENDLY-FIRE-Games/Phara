@@ -42,7 +42,7 @@ final class MessengerDiscussionPageBroker {
             need(replies>0?row.has("lastAt")&&date(row.get("lastAt")):!row.has("lastAt"));
             if(row.has("participantIds")){JSONArray participants=row.getJSONArray("participantIds");need(participants.length()<=Math.min(replies,3));Set<Long> unique=new HashSet<>();for(int j=0;j<participants.length();j++){Object x=participants.get(j);need(num(x,1)&&unique.add(((Number)x).longValue()));allowed.add(((Number)x).longValue());}}
         }
-        for(int i=0;i<people.length();i++){JSONObject p=people.getJSONObject(i);shape(p,"accountId displayName handle","avatarUrl");need(num(p.get("accountId"),1)&&allowed.contains(p.getLong("accountId"))&&seenPeople.add(p.getLong("accountId"))&&points(p.get("displayName"),200)&&points(p.get("handle"),100)&&(!p.has("avatarUrl")||points(p.get("avatarUrl"),250)));}
+        for(int i=0;i<people.length();i++){JSONObject p=people.getJSONObject(i);shape(p,"accountId displayName handle","avatarUrl");need(num(p.get("accountId"),1)&&allowed.contains(p.getLong("accountId"))&&seenPeople.add(p.getLong("accountId"))&&points(p.get("displayName"),200)&&points(p.get("handle"),100)&&(!p.has("avatarUrl")||"".equals(p.get("avatarUrl"))));}
         return v;
     }
     private void current(Binding b,String cookie){try{need(b.same(host.capture())&&cookie.equals(NativeProtocol.sessionCookie(host.cookie(b)))&&b.same(host.capture()));}catch(Exception e){throw new IllegalStateException("discussion-page-stale");}}

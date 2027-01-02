@@ -21,6 +21,15 @@ public final class MessengerDiscussionPageDeviceReview {
     private static MessengerDiscussionPageBroker.Reply session(boolean enabled){return new MessengerDiscussionPageBroker.Reply(200,null,"no-store",("{\"accountId\":7,\"serverScope\":\""+SERVER+"\",\"platformAdmin\":false,\"capabilities\":["+(enabled?"\"discussions-review-v1\"":"")+"]}").getBytes(StandardCharsets.UTF_8));}
     public static void run(Context context,String phase)throws Exception{
         need("games.friendlyfire.phara.discussion.cache.fixture".equals(context.getPackageName()));
+        // Current server Person projection omits nonempty avatar URLs. Never
+        // retain an unreviewed URL (including its query or embedded token).
+        org.json.JSONObject avatar=MessengerDiscussionPageBroker.page(PAGE,false);
+        org.json.JSONObject person=avatar.getJSONArray("people").getJSONObject(0);
+        person.put("avatarUrl","");need(MessengerDiscussionPageBroker.page(avatar.toString().getBytes(StandardCharsets.UTF_8),false)!=null);
+        for(Object bad:new Object[]{"https://fixture.invalid/avatar?token=synthetic",org.json.JSONObject.NULL}){
+            person.put("avatarUrl",bad);
+            try{MessengerDiscussionPageBroker.page(avatar.toString().getBytes(StandardCharsets.UTF_8),false);throw new AssertionError("nonempty avatar accepted");}catch(IllegalArgumentException expected){}
+        }
         AndroidMessengerDiscussionPageStore store=new AndroidMessengerDiscussionPageStore(context);Host host=new Host();MessengerDiscussionPageCrypto.Scope scope=new MessengerDiscussionPageCrypto.Scope(ORIGIN,SERVER,PROFILE,7,false);
         List<String> calls=new ArrayList<>();
         if("seed".equals(phase)){
