@@ -1,6 +1,6 @@
 // Actual opt-in Electron using local packaged assets and isolated TLS API peers only.
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),https=require('node:https');
-const {execFileSync}=require('node:child_process'),{X509Certificate,createHash}=require('node:crypto');
+const {execFileSync}=require('node:child_process'),{X509Certificate,createHash,createDecipheriv}=require('node:crypto');
 const packagedPath=process.env.PHARA_SMOKE_PACKAGED_PATH;
 if(packagedPath&&(process.platform!=='win32'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.CI!=='true'))throw Error('packaged acceptance is hosted Windows only');
 const {_electron}=require(process.env.PHARA_SMOKE_PLAYWRIGHT_PATH||'../../deploy/load/node_modules/playwright-core');
@@ -17,14 +17,17 @@ async function run(){
   const certBytes=await fs.readFile(cert),keyBytes=await fs.readFile(key),certificate=new X509Certificate(certBytes),fingerprint=certificate.fingerprint256.replaceAll(':','').toLowerCase();
   if(packagedPath){fixtureTrust=require('./fixture-windows-trust.cjs').createFixtureTrust(cert,certificate);console.log('Adding only the disposable TLS fixture certificate to hosted user trust.');fixtureTrust.install();console.log('Disposable TLS fixture certificate verified in hosted user trust.');}
   const bodyBytes=Buffer.alloc(2*1024*1024,0x71);
-  let otherOrigin='',cachePhase=false,cacheDenied=false;
+  let otherOrigin='',cachePhase=false,cacheDenied=false,historyPhase=false,historyDenied=false,historyRestarted=false;
+  const peerID='00000000-0000-4000-8000-000000000025',newPeerID='00000000-0000-4000-8000-000000000026',membershipProof='M'.repeat(43),receiptBefore='T'.repeat(43),receiptAfter='U'.repeat(43);
+  const peerMessage=(id,seq,text)=>({id,channelId:channelID,messageSeq:seq,authorId:99,createdAt:'2026-01-01T00:00:00Z',version:1,schemaVersion:1,body:{type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]},plainText:text});
+  const peer=peerMessage(peerID,2,'Synthetic cached peer message'),newPeer=peerMessage(newPeerID,3,'Synthetic new delta message');
   const cacheSpace={id:7,name:'Synthetic cache space',role:'reader',canManage:false,emoji:''};
   const cachePage={code:'CACHE',locked:true,canManage:false,role:'reader',tasks:[{id:7,number:'CACHE-7',title:'Synthetic durable cache task',statusId:1,status:'Open',completed:false,version:1,assigneeId:null,assigneeEmail:null,assigneePerson:null,archived:false,kind:'task',parentId:null,assignedToMe:false,createdByMe:true,watching:false,watchingManually:false,overdue:false}],next:null,workflow:null,dateFields:[],textFields:[],numberFields:[],checkboxFields:[],listFields:[],employeeFields:[],employeeOptions:[],board:{fields:['number'],version:1,assignees:[],cards:[]}};
   const cacheRoute='/api/spaces/7/tasks?board=1',cacheTag='"phara-task-page-v1-'+createHash('sha256').update(['phara-task-page-v1','7','7','reader','/api/spaces/7/tasks','board=1',''].join('\0')).update(JSON.stringify(cachePage)).digest('hex')+'"';
   async function fixture(name,token,accountId){
    let origin='',message;const email=name.toLowerCase()+'@fixture.example.test';const server=https.createServer({key:keyBytes,cert:certBytes},async(req,res)=>{
-    const p=new URL(req.url,origin).pathname;const record={name,path:p,method:req.method,origin:req.headers.origin??'',cookie:req.headers.cookie??''};records.push(record);
-    function json(body,status=200){res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(body));}
+    const requestURL=new URL(req.url,origin),p=requestURL.pathname;const record={name,path:p,query:requestURL.search,method:req.method,origin:req.headers.origin??'',cookie:req.headers.cookie??''};records.push(record);
+    function json(body,status=200){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(body));}
     const authenticated=record.cookie===`${cookieName}=${token}`;
     if(p==='/'){if(name==='Beta')res.writeHead(200,{'Content-Type':'text/html'}).end('<script>window.__remoteExecuted=true</script>');else res.writeHead(204).end();return;}
     if(p==='/api/client-info'){json({product:'phara',protocolVersion:1,serverName:name,capabilities:caps});return;}
@@ -49,9 +52,23 @@ async function run(){
      if(p==='/api/messenger/v1/unread'){json({unread:0,channels:[{channelId:channelID,unread:0}]});return;}
      if(p==='/api/messenger/v1/unread/summary'){json({accountId,serverScope:scopeID,serviceId:'messenger',unread:0});return;}
      if(p===`/api/messenger/v1/channels/${channelID}/members`){json({people:[{accountId,displayName:name,handle:name.toLowerCase()}]});return;}
-     if(p===`/api/messenger/v1/channels/${channelID}/events`){json({events:[],cursor:message?1:0,more:false});return;}
+     if(historyPhase&&name==='Alpha'&&p===`/api/messenger/v1/channels/${channelID}/cache-access`){
+      if(historyDenied){json({error:'channel-not-found'},404);return;}
+      const ids=requestURL.searchParams.get('ids')?.split(',')??[];
+      const visible=historyRestarted?[peer,newPeer]:[message,peer];if(ids.some(id=>!visible.some(row=>row?.id===id))){json({error:'channel-not-found'},404);return;}
+      json({accountId,serverScope:scopeID,channelId:channelID,membershipProof,statuses:ids.map(messageId=>({messageId,receiptSummary:{expectedRecipientCount:1,deliveredCount:0,readCount:0,reactions:[]},...(messageId===messageID?{}:{receiptToken:historyRestarted?receiptAfter:receiptBefore})}))});return;
+     }
+     if(p===`/api/messenger/v1/channels/${channelID}/events`){
+      const after=Number(requestURL.searchParams.get('after')??0);
+      if(historyPhase&&name==='Alpha'){
+       if(historyDenied){json({error:'channel-not-found'},404);return;}
+       const events=historyRestarted?[{eventSeq:3,type:'message.deleted',messageIds:[messageID]},{eventSeq:4,type:'message.created',message:{...newPeer,receiptToken:receiptAfter}}]:[{eventSeq:2,type:'message.created',message:{...peer,receiptToken:receiptBefore}}];
+       json({events:events.filter(e=>e.eventSeq>after),cursor:historyRestarted?4:2,more:false});return;
+      }
+      json({events:[],cursor:message?1:0,more:false});return;
+     }
      if(p===`/api/messenger/v1/channels/${channelID}/messages`){
-      if(req.method==='GET'){json({messages:message?[message]:[],serverCursor:message?1:0,more:false});return;}
+      if(req.method==='GET'){if(historyPhase&&name==='Alpha'){if(historyDenied){json({error:'channel-not-found'},404);return;}record.historyFull=true;json({messages:historyRestarted?[peer,newPeer]:[message,{...peer,receiptToken:receiptBefore}],serverCursor:historyRestarted?4:2,more:false});return;}json({messages:message?[message]:[],serverCursor:message?1:0,more:false});return;}
       if(req.method==='POST'){
        let body='';for await(const chunk of req)body+=chunk;record.body=JSON.parse(body);
        if(record.origin!==origin||record.body.schemaVersion!==1||!record.body.clientMessageId){json({error:'origin'},403);return;}
@@ -129,10 +146,40 @@ async function run(){
    const readCache=id=>evalGuest(id,'window.pharaTaskPageCache.read()');
    const initial=await waitFor(()=>readCache(aid),'initial authorized cache IPC');assert.deepEqual(initial.page,cachePage);assert.equal(initial.serverScope,scopeID);assert.equal(records.filter(r=>r.cacheResponse===200).length,1);
    const dir=path.join(profile,'task-page-private-v1','task-page-representation-v1'),names=await fs.readdir(dir);assert.equal(names.length,1);const disk=await fs.readFile(path.join(dir,names[0]));for(const word of ['Synthetic durable cache task','CACHE-7','__Host-phara_session','A'.repeat(43),a])assert.equal(disk.includes(Buffer.from(word)),false);
-   phase='packaged native cache restart';await app.close();app=undefined;
+   phase='packaged Messenger durable history';historyPhase=true;
+   const historyPath='/messenger/?channel='+channelID,historyEndpoint='/api/messenger/v1/channels/'+channelID,historyDir=path.join(profile,'task-page-private-v1','messenger-history-v1');
+   const selectHistory=async id=>{if(!await evalGuest(id,`location.pathname==='/messenger/'&&location.search.includes('channel='+${JSON.stringify(channelID)})`))await evalGuest(id,`location.assign(${JSON.stringify(historyPath)});true`);await waitFor(()=>evalGuest(id,`!!window.pharaMessengerHistoryCache&&document.querySelector('#messenger-channel-name')?.textContent==='Fixture channel'&&location.search.includes('channel='+${JSON.stringify(channelID)})`),'actual selected authorized Messenger channel');};
+   await selectHistory(aid);
+   await waitFor(()=>evalGuest(aid,`!!document.querySelector('[data-message-id="${peerID}"]')&&document.querySelector('#messenger-chat-host')?.textContent.includes('Synthetic cached peer message')`),'actual initial Messenger body rendered');
+   await waitFor(async()=>{try{return (await fs.readdir(historyDir)).length===1;}catch{return false;}},'actual packaged Messenger cache disk write');
+   assert.equal(records.filter(r=>r.historyFull).length,1);
+   const historyNames=await fs.readdir(historyDir),historyDisk=await fs.readFile(path.join(historyDir,historyNames[0]));for(const word of ['Synthetic cached peer message','Synthetic local message',receiptBefore,membershipProof,'__Host-phara_session','A'.repeat(43),a])assert.equal(historyDisk.includes(Buffer.from(word)),false);
+   // Inspect only this disposable fixture's own encrypted file. The actual
+   // packaged Electron safeStorage must unwrap the key; test-only plaintext
+   // asserts receipt capabilities were excluded, not merely encrypted.
+   const fixtureProfile=await waitFor(async()=>{try{return JSON.parse(await fs.readFile(path.join(profile,'multi-server-v1.json'),'utf8')).servers.find(s=>s.origin===a)?.profileId;}catch{return undefined;}},'exact disposable Alpha registry identity');
+   assert.equal(historyDisk.subarray(0,4).toString(),'PMH1');const wrappedLen=historyDisk.readUInt16BE(4);
+   const wrapped=historyDisk.subarray(6,6+wrappedLen).toString('base64');
+   const keyText=await app.evaluate(({safeStorage},value)=>{if(!safeStorage.isEncryptionAvailable())throw Error('real Windows DPAPI unavailable');return safeStorage.decryptString(Buffer.from(value,'base64'));},wrapped);
+   const fixtureKey=Buffer.from(keyText,'base64url');assert.equal(fixtureKey.length,32);
+   const fixtureDecipher=createDecipheriv('aes-256-gcm',fixtureKey,historyDisk.subarray(6+wrappedLen,18+wrappedLen));
+   fixtureDecipher.setAAD(Buffer.from('phara-messenger-history-v1\n'+JSON.stringify([1,a,scopeID,fixtureProfile,7,channelID])+'\n'+membershipProof));fixtureDecipher.setAuthTag(historyDisk.subarray(18+wrappedLen,34+wrappedLen));
+   const fixturePlain=Buffer.concat([fixtureDecipher.update(historyDisk.subarray(34+wrappedLen)),fixtureDecipher.final()]);
+   try{const parsed=JSON.parse(fixturePlain.toString('utf8'));assert.deepEqual(parsed.messages.map(m=>m.id),[messageID,peerID]);assert.ok(parsed.messages.every(m=>!Object.hasOwn(m,'receiptToken')&&!Object.hasOwn(m,'receiptSummary')));assert.ok(!fixturePlain.includes(Buffer.from(receiptBefore))&&!fixturePlain.includes(Buffer.from(membershipProof)));}finally{fixtureKey.fill(0);fixturePlain.fill(0);}
+   const beforeHistoryRestart=records.length;
+   phase='packaged native cache restart';await app.close();app=undefined;historyRestarted=true;
    app=await _electron.launch({executablePath:electronPath,args:[`--user-data-dir=${profile}`],env:{...process.env,PHARA_BUNDLED_UI:'1',NODE_EXTRA_CA_CERTS:cert},timeout:20000});
    shell=await app.firstWindow();shell.setDefaultTimeout(10000);menu=require('./context-menu-fixture.cjs').contextFixture(app,shell,waitFor);
    aid=(await waitFor(async()=> (await guests()).find(g=>g.url.startsWith(a+'/')),'restored Alpha native tab')).id;
+   await selectHistory(aid);
+   await waitFor(()=>evalGuest(aid,`!!document.querySelector('[data-message-id="${newPeerID}"]')&&!!document.querySelector('[data-message-id="${peerID}"]')&&!document.querySelector('[data-message-id="${messageID}"]')`),'actual restored history with delta-only deletion and new message');
+   const replayRecords=records.slice(beforeHistoryRestart);
+   assert.equal(records.filter(r=>r.historyFull).length,1,'restarting actual packaged Messenger must not fetch whole bodies again');
+   assert.ok(replayRecords.some(r=>r.path===historyEndpoint+'/events'&&r.query.includes('after=2')),'actual delta replay from durable cursor');
+   assert.ok(replayRecords.some(r=>r.path===historyEndpoint+'/cache-access'&&r.query.includes(peerID)&&r.query.includes(newPeerID)),'fresh membership-bound receipt metadata');
+   const historyRead=await evalGuest(aid,'window.pharaMessengerHistoryCache.read()');assert.equal(historyRead.source,'replay');assert.deepEqual(historyRead.page.messages.map(m=>m.id),[peerID,newPeerID]);assert.ok(historyRead.page.messages.every(m=>m.receiptToken===receiptAfter));
+   historyDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerHistoryCache.read()'),undefined);assert.deepEqual(await fs.readdir(historyDir),[]);historyDenied=false;historyPhase=false;
+   console.log('PASS ordinary packaged main+preload local encrypted Messenger history, actual restart delta-only, deletion, fresh receipt tokens and membership revocation purge');
    await selectCacheSpace(aid);const restart=await waitFor(()=>readCache(aid),'authorized cache IPC after actual process restart');assert.deepEqual(restart,{page:cachePage,source:'live-304',serverScope:scopeID});
    assert.equal(records.filter(r=>r.cacheResponse===200).length,1);assert.ok(records.some(r=>r.cacheResponse===304&&r.cacheTag===cacheTag));
    cacheDenied=true;assert.equal(await readCache(aid),undefined);assert.deepEqual(await fs.readdir(dir),[]);cacheDenied=false;cachePhase=false;
