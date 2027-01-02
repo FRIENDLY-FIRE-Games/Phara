@@ -21,7 +21,8 @@ const {registerHistoryRead}=require("./messenger-history-cache-native.cjs");
 const {registerMemberListRead}=require("./messenger-member-list-cache-native.cjs");
 const {registerLibraryPageRead}=require("./library-page-cache-native.cjs");
 const {registerPersonalPageRead}=require("./workspace-personal-page-cache-native.cjs");
-let bundledUI=null,taskPageControl=false,historyControl=false,memberListControl=false,libraryPageControl=false,personalPageControl=false;
+const {registerDiscussionPageRead}=require("./messenger-discussion-page-cache-native.cjs");
+let bundledUI=null,taskPageControl=false,historyControl=false,memberListControl=false,libraryPageControl=false,personalPageControl=false,discussionPageControl=false;
 const {entryAllowed,verifyVoiceProof,createPermissionGate,permissionKind}=require("./voice-native.cjs");
 const {createDesktopCaptureBroker}=require("./voice-capture.cjs");
 
@@ -38,8 +39,8 @@ function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
 function activeEntry(){return entries.get(activeModel().tab?.id);}
 function epoch(server){return epochs.get(server.id)||0;}
-function cancelTaskPage(entry){if(taskPageControl)taskPageControl.cancel(entry);if(historyControl)historyControl.cancel(entry);if(memberListControl)memberListControl.cancel(entry);if(libraryPageControl)libraryPageControl.cancel(entry);if(personalPageControl)personalPageControl.cancel(entry);}
-function purgeTaskPage(server){const task=!taskPageControl||taskPageControl.purge(server);const history=!historyControl||historyControl.purge(server);const list=!memberListControl||memberListControl.purge(server);const library=!libraryPageControl||libraryPageControl.purge(server);const personal=!personalPageControl||personalPageControl.purge(server);return task&&history&&list&&library&&personal;}
+function cancelTaskPage(entry){if(taskPageControl)taskPageControl.cancel(entry);if(historyControl)historyControl.cancel(entry);if(memberListControl)memberListControl.cancel(entry);if(libraryPageControl)libraryPageControl.cancel(entry);if(personalPageControl)personalPageControl.cancel(entry);if(discussionPageControl)discussionPageControl.cancel(entry);}
+function purgeTaskPage(server){const task=!taskPageControl||taskPageControl.purge(server);const history=!historyControl||historyControl.purge(server);const list=!memberListControl||memberListControl.purge(server);const library=!libraryPageControl||libraryPageControl.purge(server);const personal=!personalPageControl||personalPageControl.purge(server);const discussions=!discussionPageControl||discussionPageControl.purge(server);return task&&history&&list&&library&&personal&&discussions;}
 function setError(error){errorCode=typeof error==="string"?error:cleanText(error?.message,150)||"operation-failed";notify();}
 function geometryFor(server){
   if(!server||!window||window.isDestroyed())return null;
@@ -246,7 +247,7 @@ function openView(server,tab){
   contextMenu?.hide();
   if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   const view=new WebContentsView({webPreferences:{
-    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`,...(taskPageControl?["--phara-task-page-cache=1"]:[]),...(historyControl?["--phara-messenger-history-cache=1"]:[]),...(memberListControl?["--phara-messenger-member-list-cache=1"]:[]),...(libraryPageControl?["--phara-library-page-cache=1"]:[]),...(personalPageControl?["--phara-personal-page-cache=1"]:[])],session:profile(server),
+    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`,...(taskPageControl?["--phara-task-page-cache=1"]:[]),...(historyControl?["--phara-messenger-history-cache=1"]:[]),...(memberListControl?["--phara-messenger-member-list-cache=1"]:[]),...(libraryPageControl?["--phara-library-page-cache=1"]:[]),...(personalPageControl?["--phara-personal-page-cache=1"]:[]),...(discussionPageControl?["--phara-messenger-discussion-page-cache=1"]:[])],session:profile(server),
     contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,
     allowRunningInsecureContent:false,webviewTag:false,backgroundThrottling:true,
   }});
@@ -625,6 +626,7 @@ async function createWindow(){
   memberListControl=registerMemberListRead({enabled:nativeTaskPageEnabled({platform:process.platform,packaged:app.isPackaged,bundled:Boolean(bundledUI),safeStorage}),ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});
   libraryPageControl=registerLibraryPageRead({enabled:nativeTaskPageEnabled({platform:process.platform,packaged:app.isPackaged,bundled:Boolean(bundledUI),safeStorage}),ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});
   personalPageControl=registerPersonalPageRead({enabled:nativeTaskPageEnabled({platform:process.platform,packaged:app.isPackaged,bundled:Boolean(bundledUI),safeStorage}),ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});
+  discussionPageControl=registerDiscussionPageRead({enabled:nativeTaskPageEnabled({platform:process.platform,packaged:app.isPackaged,bundled:Boolean(bundledUI),safeStorage}),ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});
   await cleanCacheStaging(path.join(app.getPath("userData"),"verified-installer-v1"));
   await cleanInstallerHandoff(app.getPath("temp"),app.getPath("userData"));
   registry=new Registry(app.getPath("userData"));await registry.load();
