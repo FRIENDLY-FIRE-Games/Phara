@@ -106,7 +106,14 @@ def launch():
   if pid==0:
    parent.close()
    try:child_run(child,stage,entries,acceptance,rootmods,owner);os._exit(0)
-   except BaseException:os._exit(1)
+   except BaseException as e:
+    # Bounded child diagnostic. No raw database output, config, keys, or
+    # exception message unless it is a single explicit symbolic refusal code.
+    import traceback
+    frames=traceback.extract_tb(e.__traceback__)
+    code=str(e) if type(e).__name__ in ('Refused','Refusal') and re.fullmatch('[a-z0-9-]{1,80}',str(e)) else 'bounded-input-or-state'
+    print(canon({'status':'CHILD_REFUSED_OR_INCOMPLETE','errorClass':type(e).__name__,'code':code,'frames':[{'file':pathlib.Path(x.filename).name,'function':x.name,'line':x.lineno} for x in frames[-8:]]}).decode('ascii'),file=sys.stderr,flush=True)
+    os._exit(1)
   child.close();coord=None;session=None;progress=Progress()
   try:
    initial=rootmods.session.read_initial(parent);parent.settimeout(None);need(set(initial)=={'prepared','observed'},'launcher-child-preflight-shape');prepared=initial['prepared'];observed=initial['observed'];now=int(time.time());authorization=rootmods.session.prepare_root_authorization(rootmods,acceptance,index,prepared,observed,owner,now,1800);remaining=deadline-time.monotonic()-5;need(remaining>0,'launcher-initial-approval-time');approval=rootmods.session.TerminalApproval().request(authorization,now,remaining);print('Exact approval received. Verifying resources before interruption; keep terminal open.',flush=True);progress.start();coord,session=rootmods.session.serve_approved_review(parent,rootmods,prepared,authorization,approval,owner,receipt,int(time.time()))

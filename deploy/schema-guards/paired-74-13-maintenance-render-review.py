@@ -72,6 +72,30 @@ class Render:
         self.h.lock();flags=self.p.contract.FLAGS;need(self.h.v.channel_info_setting()==flags['PHARA_MESSENGER_CHANNEL_INFO_ENABLED'],'ordinary-channel-info-readiness')
         old=self.collect(ROOT,approval['plan']['oldRelease'],True,flags);new=self.collect(approval['stage'],approval['plan']['targetRelease'],True,flags);baseline=self.collect(approval['stage'],approval['plan']['targetRelease'],False,flags)
         return receipt(old,baseline,new,approval,flags)
+    def preoutage(self,r,prior):
+        # The ordinary ChannelInfo entry point intentionally refuses whenever
+        # a schema-maintenance journal exists. This separate read-only proof is
+        # only for this exact already-authorized old 72/11 maintenance record.
+        # It does not open the ordinary guard, mutate flags or start a service.
+        self.h.lock();need(self.j is not None,'render-preoutage-journal-required');self.j.exact(r)
+        a=r['approved'];auth=r.get('streamlinedAuthorization');flags=self.p.contract.FLAGS
+        need(r['phase']=='approved-drain' and r['sqlStarted'] is False and r['targetVerified'] is False and r.get('holdIdentitySHA256') is None and r.get('prepoint') is None and r.get('postpoint') is None,'render-preoutage-phase')
+        need(type(auth) is dict and HEX.fullmatch(r.get('singleOperatorApprovalSHA256','')) and sha(auth)==r['singleOperatorApprovalSHA256'] and auth['preparedSHA256']==r['approvalSHA256']==sha(a) and auth['oldSchema']==a['oldPresence']['schema']==a['oldVoice']['schema']=={'workspace':72,'messenger':11},'render-preoutage-authorization')
+        receipts=r.get('machineReceipts');need(type(receipts) is dict and set(receipts)=={'recipient','transport'} and receipts['transport']['kind']=='transport' and receipts['transport']['authorizationSHA256']==r['singleOperatorApprovalSHA256'] and receipts['transport']['receiptSHA256']==r['transportMachineReceiptSHA256'] and HEX.fullmatch(r['receiptTransportSHA256']),'render-preoutage-transport')
+        need(prior['combinedApprovalSHA256']==r['approvalSHA256'] and sha(prior)==auth['actualPreflight']['renderReceiptSHA256'],'render-preoutage-prior')
+        raw=self.h.v.smallfile(pathlib.Path(ROOT)/'.messenger.env',0o600);need(len(raw)<=16384,'render-preoutage-channel-info-size')
+        try: lines=raw.decode('ascii').splitlines()
+        except UnicodeError: raise Refused('render-preoutage-channel-info-config') from None
+        key='PHARA_MESSENGER_CHANNEL_INFO_ENABLED';values=[line[len(key)+1:] for line in lines if line.startswith(key+'=')]
+        need(values==[flags[key]]==['true'],'render-preoutage-channel-info-config')
+        # Actual old app + Messenger role/ledger/catalogue/scope, still live:
+        # exact() is the maintenance-specific read-only authority, not the
+        # ordinary same-schema entry point that must refuse a transition.
+        self.p.exact('oldChecks',{'workspace':72,'messenger':11},a['oldPresence']['scope'])
+        need(self.p.flag_env(a['oldPresence']['anchors']['messenger']['id'],(key,))=={key:'true'},'render-preoutage-channel-info-live')
+        old=self.collect(ROOT,a['plan']['oldRelease'],True,flags);new=self.collect(a['stage'],a['plan']['targetRelease'],True,flags);baseline=self.collect(a['stage'],a['plan']['targetRelease'],False,flags)
+        need(receipt(old,baseline,new,a,flags)==prior,'render-preoutage-config-drift');self.j.exact(r)
+        return prior
     def target(self,r,prior):
         self.j.exact(r);need(r['phase']=='controller-promoted' and r['sqlStarted'] is True and r['targetVerified'] is True and r['postpoint'] and prior['combinedApprovalSHA256']==r['approvalSHA256'],'render-target-phase')
         approval=r['approved'];flags=self.p.contract.FLAGS;old=self.collect(ROOT,approval['plan']['oldRelease'],True,flags);new=self.collect(approval['stage'],approval['plan']['targetRelease'],True,flags);baseline=self.collect(approval['stage'],approval['plan']['targetRelease'],False,flags)
