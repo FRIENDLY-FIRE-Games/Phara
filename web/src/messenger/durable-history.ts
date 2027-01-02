@@ -1,7 +1,7 @@
 // Client-side durable recent-history record, deliberately separate from native
 // storage and authorization. A host must establish a current scope/membership
 // grant before loading this record. Never store receipt capabilities.
-import {cacheKeyID,validateCacheKey,strictCacheObject,type CacheKey} from "../client-cache-domain.js";
+import {cacheScopeID,validateCacheKey,strictCacheObject,type CacheKey} from "../client-cache-domain.js";
 import {validMessage,sequence,historyPage,acceptedEvents,mergeMessages,type Message,type HistoryPage,type EventPage} from "./message-model.js";
 export const DURABLE_HISTORY_MAX = 2*1024*1024;
 type DurableMessage=Omit<Message,"receiptToken"|"receiptSummary">;
@@ -10,7 +10,9 @@ export type ReplayedHistory={record:DurableHistory;statusIDs:string[];pinChanged
 function identity(key:CacheKey):string|undefined {
  const k=validateCacheKey(key);
  if(!k||k.scope.profile.platform==="browser-memory"||k.subject.kind!=="message-history"||k.subject.before!==undefined||k.subject.limit!==50)return;
- return cacheKeyID(k);
+ // Data belongs to the account/profile, not the UI tab. The native broker
+ // must authorize each requesting tab independently.
+ return JSON.stringify([cacheScopeID(k.scope),k.subject.kind,k.subject.channelId,k.subject.limit,k.subject.membershipGeneration]);
 }
 function row(m:Message):DurableMessage {
  const {receiptToken,receiptSummary,...rest}=m;
@@ -88,7 +90,7 @@ export type DurableHistoryTransport={
  isDenied(error:unknown):boolean;
 };
 export async function syncDurableRecentHistory(key:CacheKey,transport:DurableHistoryTransport):Promise<{source:"snapshot"|"replay";page:HistoryPage;record?:DurableHistory;statusIDs:string[];pinChanged:boolean}>{
- const current=transport.current;
+ const current=()=>transport.current();
  const remove=async()=>{try{current();await transport.remove();}catch{}};
  const save=async(record:DurableHistory)=>{current();try{await transport.write(record);}catch{}current();};
  current();let raw:unknown;try{raw=await transport.read();}catch{}current();

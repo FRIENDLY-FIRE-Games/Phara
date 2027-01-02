@@ -40,3 +40,6 @@ test("restart orchestration performs full history exactly once, then only reques
  assert.equal(restored.source,"replay");assert.deepEqual(restored.page.messages.map(m=>m.id),[msg(1).id,msg(2).id,msg(3).id]);assert.deepEqual(requests,["history","events:5"]);
  const denied=transport();denied.events=async()=>{throw Error("denied")};await assert.rejects(syncDurableRecentHistory(key,denied),/denied/);assert.equal(disk,undefined);
 });
+test("authorized new tab reuses the same profile/channel data namespace",()=>{
+ assert.ok(readDurableHistory({...key,tabId:id(99)},seed()));
+});
