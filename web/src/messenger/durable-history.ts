@@ -73,3 +73,43 @@ export function durableHistoryView(record:DurableHistory):HistoryPage {
  const messages=record.messages.map(row);
  return {messages,serverCursor:record.cursor,more:record.more,before:record.more?messages[0]?.messageSeq:undefined};
 }
+
+// A narrow orchestration seam for the authorized native broker: the broker
+// derives key from current live account/route/membership and owns encrypted
+// atomic I/O, not renderer-selected files. Cache failures are disposable.
+export type DurableHistoryTransport={
+ current():void;
+ read():Promise<unknown>;
+ write(record:DurableHistory):Promise<void>;
+ remove():Promise<void>;
+ history():Promise<HistoryPage>;
+ events(after:number):Promise<EventPage>;
+ isCursorReset(error:unknown):boolean;
+ isDenied(error:unknown):boolean;
+};
+export async function syncDurableRecentHistory(key:CacheKey,transport:DurableHistoryTransport):Promise<{source:"snapshot"|"replay";page:HistoryPage;record?:DurableHistory;statusIDs:string[];pinChanged:boolean}>{
+ const current=transport.current;
+ const remove=async()=>{try{current();await transport.remove();}catch{}};
+ const save=async(record:DurableHistory)=>{current();try{await transport.write(record);}catch{}current();};
+ current();let raw:unknown;try{raw=await transport.read();}catch{}current();
+ const initial=readDurableHistory(key,raw);
+ try{
+  if(initial){
+   const pages:EventPage[]=[];let cursor=initial.cursor;
+   try{
+    for(let i=0;i<4;i++){
+     current();const page=await transport.events(cursor);current();pages.push(page);
+     const delta=acceptedEvents(page,key.subject.kind==="message-history"?key.subject.channelId:"",cursor);
+     cursor=delta.cursor;if(!delta.more)break;
+    }
+   }catch(error){if(!transport.isCursorReset(error))throw error;pages.length=0;}
+   const next=reconcileDurableHistory(key,initial,pages);
+   if(next){await save(next.record);return {source:"replay",page:durableHistoryView(next.record),...next};}
+   await remove();current();
+  }else if(raw!==undefined){await remove();current();}
+  const page=await transport.history();current();
+  const record=seedDurableHistory(key,page);
+  if(record)await save(record);
+  return {source:"snapshot",page,record,statusIDs:[],pinChanged:false};
+ }catch(error){if(transport.isDenied(error))await remove();throw error;}
+}
