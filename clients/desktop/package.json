@@ -73,6 +73,7 @@
       "update-source.cjs",
       "task-page-cache-native.cjs",
       "task-page-cache-broker.cjs",
+      "task-page-delta.cjs",
       "messenger-history-cache-broker.cjs",
       "messenger-history-cache-native.cjs",
       "messenger-member-list-cache-broker.cjs",
