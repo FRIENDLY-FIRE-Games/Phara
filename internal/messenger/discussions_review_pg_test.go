@@ -3,6 +3,9 @@ package messenger
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +21,10 @@ import (
 	"phara/internal/schema73"
 	"phara/internal/testfixture"
 )
+
+type discussionCacheFixtureIdentity struct { *socialFixtureIdentity }
+func (f discussionCacheFixtureIdentity) People(_ context.Context, ticket, _ string, ids []int64) ([]Person,error) { if ok,err:=f.Check(context.Background(),ticket);!ok||err!=nil{return nil,errIdentityDenied}; out:=[]Person{};for _,id:=range ids{out=append(out,Person{AccountID:id,DisplayName:fmt.Sprintf("Synthetic %d",id),Handle:fmt.Sprintf("person%d",id)})};return out,nil }
+func (f discussionCacheFixtureIdentity) EmojiAvailable(context.Context,string)(bool,error){return true,nil}
 
 func TestDiscussionReviewOrdinaryRouteAbsent(t *testing.T) {
 	s := Server{}
@@ -127,8 +134,23 @@ func TestDiscussionReviewFollowReceiptsAndMembershipPostgres(t *testing.T) {
 	if _,e=db.Exec(ctx,`INSERT INTO messenger_message_hides(message_id,account_id) VALUES($1::uuid,1)`,first.ID);e!=nil{t.Fatal(e)}
 	check(owner,true,0,0)
 	check(owner,false,1,0)
+	// Real current HTTP handler: the first-page validator is only minted after
+	// signed current session, authorized projection and identity recheck.
+	pub,priv,e:=ed25519.GenerateKey(nil);if e!=nil{t.Fatal(e)}
+	signer:=platform.Signer{KeyID:"discussion-cache-test", Key:priv}
+	verifier:=platform.Verifier{Scope:store.Scope,Audience:"messenger",Keys:map[string]ed25519.PublicKey{"discussion-cache-test":pub}}
+	httpIdentity:=discussionCacheFixtureIdentity{&socialFixtureIdentity{tickets:map[string]bool{}}}
+	ticket,e:=signer.Issue(member,time.Now(),store.Scope,time.Now().Add(time.Hour));if e!=nil{t.Fatal(e)};httpIdentity.add(ticket)
+	handler:=(Server{Store:store,Identity:httpIdentity,Tickets:verifier,ReceiptKey:key,PublicOrigin:"http://127.0.0.1:8080",Hub:NewMessageHub()}).Handler()
+	call:=func(account int64, tag string)*httptest.ResponseRecorder{r:=httptest.NewRequest(http.MethodGet,"/api/messenger/v1/discussions?unread=0&offset=0",nil);r.Header.Set("X-Phara-Capability",ticket);r.Header.Set("X-Phara-Account",fmt.Sprint(account));r.Header.Set("X-Phara-Discussion-Page-Cache","1");if tag!=""{r.Header.Set("If-None-Match",tag)};w:=httptest.NewRecorder();handler.ServeHTTP(w,r);return w}
+	firstPage:=call(2,"");var firstBody DiscussionPage;tag:=firstPage.Header().Get("ETag");if firstPage.Code!=200||tag==""||json.Unmarshal(firstPage.Body.Bytes(),&firstBody)!=nil||len(firstBody.Rows)!=1||len(firstBody.People)==0{t.Fatal("current discussion preview",firstPage.Code,firstPage.Body.String())}
+	if repeat:=call(2,tag);repeat.Code!=304||repeat.Body.Len()!=0{t.Fatal("current exact 304",repeat.Code)}
+	if wrong:=call(3,tag);wrong.Code!=401||wrong.Header().Get("ETag")!=""{t.Fatal("wrong account accepted",wrong.Code)}
 	if e=store.ChangeMember(ctx,1,room.ID,2,false);e!=nil{t.Fatal(e)}
 	check(member,false,0,0)
+	removed:=call(2,tag);var removedBody DiscussionPage;removedTag:=removed.Header().Get("ETag");if removed.Code!=200||removedTag==tag||removedTag==""||json.Unmarshal(removed.Body.Bytes(),&removedBody)!=nil||len(removedBody.Rows)!=0||len(removedBody.People)!=0{t.Fatal("revoked membership reused",removed.Code,removed.Body.String())}
+	httpIdentity.mu.Lock();httpIdentity.tickets[ticket]=false;httpIdentity.mu.Unlock()
+	if revoked:=call(2,removedTag);revoked.Code!=401||revoked.Header().Get("ETag")!=""{t.Fatal("revoked session accepted",revoked.Code)}
 	if e=store.ChangeMember(ctx,1,room.ID,2,true);e!=nil{t.Fatal(e)}
 	check(member,false,0,0)
 	if _,e=db.Exec(ctx,`UPDATE messenger_messages SET deleted_at=clock_timestamp(),deleted_by=1 WHERE id=$1::uuid`,root.ID);e!=nil{t.Fatal(e)}

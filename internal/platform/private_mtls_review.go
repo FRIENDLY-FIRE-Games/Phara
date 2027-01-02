@@ -12,6 +12,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"net/http"
+"context"
+"net"
+"net/netip"
 	"time"
 )
 
@@ -20,6 +23,7 @@ var errPrivateMTLSReview = errors.New("private mTLS review unavailable")
 type PrivateMTLSConfigReview struct {
 	OwnerRootPEM, ClientCertPEM, ClientKeyPEM []byte
 	OwnerSPKI                                 [32]byte
+    QuietPeerIP string // optional only for fixed ordinary quiet runtime endpoints; legacy fixtures omit it
 }
 
 func parseMentionReviewCertificates(raw []byte, limit int) ([]*x509.Certificate, bool) {
@@ -115,7 +119,20 @@ func NewPrivateMTLSClientReview(c PrivateMTLSConfigReview, service string, timeo
 	if !ok {
 		return nil, errPrivateMTLSReview
 	}
-	transport.TLSHandshakeTimeout = timeout
+	if c.QuietPeerIP != "" {
+        ip, e := netip.ParseAddr(c.QuietPeerIP)
+        if e != nil || !ip.Is4() || !ip.IsPrivate() || ip.String() != c.QuietPeerIP { return nil, errPrivateMTLSReview }
+        port := "8445"
+        if service == "messenger" { port = "8444" }
+        expected := net.JoinHostPort(service, port)
+        pinned := net.JoinHostPort(ip.String(), port)
+        dialer := &net.Dialer{Timeout: timeout}
+        transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+            if network != "tcp" || addr != expected { return nil, errPrivateMTLSReview }
+            return dialer.DialContext(ctx, "tcp4", pinned)
+        }
+    }
+    transport.TLSHandshakeTimeout = timeout
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, ServerName: service, RootCAs: pool, Certificates: []tls.Certificate{pair}, VerifyConnection: func(cs tls.ConnectionState) error {
 		if cs.Version != tls.VersionTLS13 || len(cs.VerifiedChains) == 0 || len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0] == nil {
 			return errPrivateMTLSReview

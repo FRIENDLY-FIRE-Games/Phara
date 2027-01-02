@@ -2154,6 +2154,22 @@ html[data-universal-dragging] * { user-select: none !important; cursor: grabbing
   }
 }
 
+/* The actual remaining Workspace toolbar width also depends on the right task
+   rail, not only the viewport minus the left rail. Keep all other action sizes
+   and spacing intact; long space labels yield to the service title. */
+@media (min-width:721px) {
+  #account:not([data-active-view="system-console"]) .app-header {
+    container-type:inline-size;container-name:workspace-toolbar;
+  }
+  @container workspace-toolbar (max-width:500px) {
+    #account .app-header .search-shortcut { inline-size:2.25rem;justify-content:center;padding:0; }
+    #account .app-header .search-shortcut :is(kbd,.header-search-label) { display:none; }
+    #account .app-header .breadcrumb { overflow:hidden; }
+    #account .app-header #active-space-name { flex:1 1 0;min-inline-size:0; }
+    #account .app-header #breadcrumb-divider { flex:none; }
+    #account .app-header #active-view-name { flex:0 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+  }
+}
 /* The task detail rail and the main toolbar occupy neighboring top areas. */
 @media (min-width:80rem) {
   #account[data-active-view="tasks"]:has(#task-area[data-card-open]:not([hidden]) #task-card:not([hidden])) {

@@ -1,0 +1,202 @@
+# Explicit source-review overlay, not auto-loaded or live activation.
+# Requires existing exact presence-private overlay; keep legacy mentions and
+# virgin admission off. All optional delivery flags default off.
+services:
+  app:
+    networks:
+      default: {}
+      presence-control: {}
+      quiet-runtime:
+        ipv4_address: ${PHARA_MENTION_OWNER_LISTEN_IP:?reviewed exact private owner address}
+    environment:
+      PHARA_QUIET_VIRGIN_OWNER_ENABLED: "0"
+      PHARA_WORKSPACE_ALERTS_ENABLED: ${PHARA_WORKSPACE_ALERTS_ENABLED:-0}
+      PHARA_QUIET_FENCE_DELIVERY_ENABLED: ${PHARA_QUIET_FENCE_DELIVERY_ENABLED:-0}
+      PHARA_MENTION_OWNER_ENABLED: ${PHARA_MENTION_OWNER_ENABLED:-0}
+      PHARA_WORKSPACE_QUIET_CONTROL_ENABLED: "0"
+      PHARA_MENTION_OWNER_LISTEN_IP: ${PHARA_MENTION_OWNER_LISTEN_IP:?reviewed exact private owner address}
+      PHARA_MENTION_OWNER_SUBNET: ${PHARA_QUIET_RUNTIME_SUBNET:?reviewed collision-checked private /29}
+      PHARA_QUIET_FENCE_WRITER_LISTEN_IP: ${PHARA_QUIET_FENCE_WRITER_LISTEN_IP:?reviewed exact private writer address}
+      PHARA_WORKSPACE_ALERT_SEED_SHA256: ${PHARA_QUIET_VIRGIN_SEED_SHA256:?approved committed seed digest}
+      PHARA_WORKSPACE_ALERT_PUBLIC_KEY: ${PHARA_WORKSPACE_ALERT_PUBLIC_KEY:?reviewed alert signing public key}
+      PHARA_MENTION_AUDIENCE_KEY_ID: ${PHARA_MENTION_AUDIENCE_KEY_ID:?reviewed audience signing key ID}
+    volumes:
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/provisioned/seed.json
+        target: /run/secrets/phara_workspace_alert_seed.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_workspace_alert_alert-signing-seed
+        target: /run/secrets/phara_workspace_alert_alert-signing-seed
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_workspace_alert_fence-owner-seed
+        target: /run/secrets/phara_workspace_alert_fence-owner-seed
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_workspace_alert_ring-witness-seed
+        target: /run/secrets/phara_workspace_alert_ring-witness-seed
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_workspace_alert_ring-permit-public
+        target: /run/secrets/phara_workspace_alert_ring-permit-public
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_quiet_fence_writer-ca.pem
+        target: /run/secrets/phara_quiet_fence_writer-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_quiet_fence_owner-client-cert.pem
+        target: /run/secrets/phara_quiet_fence_owner-client-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_quiet_fence_owner-client-key.pem
+        target: /run/secrets/phara_quiet_fence_owner-client-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_quiet_fence_writer-spki
+        target: /run/secrets/phara_quiet_fence_writer-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_mention_owner-client-ca.pem
+        target: /run/secrets/phara_mention_owner-client-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_mention_owner-server-cert.pem
+        target: /run/secrets/phara_mention_owner-server-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_mention_owner-server-key.pem
+        target: /run/secrets/phara_mention_owner-server-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_mention_messenger-spki
+        target: /run/secrets/phara_mention_messenger-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_mention_audience-request
+        target: /run/secrets/phara_mention_audience-request
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_mention_audience-signing-seed
+        target: /run/secrets/phara_mention_audience-signing-seed
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/owner/phara_mention_permit-signing-seed
+        target: /run/secrets/phara_mention_permit-signing-seed
+        read_only: true
+        bind: {create_host_path: false}
+  messenger:
+    extra_hosts:
+      app: ${PHARA_PRESENCE_CONTROL_LISTEN_IP:?existing exact private app Presence address}
+    networks:
+      messenger-control: {}
+      messenger-data: {}
+      presence-control: {}
+      quiet-runtime:
+        ipv4_address: ${PHARA_QUIET_FENCE_WRITER_LISTEN_IP:?reviewed exact private writer address}
+    environment:
+      PHARA_QUIET_VIRGIN_WRITER_ENABLED: "0"
+      PHARA_QUIET_FENCE_WRITER_ENABLED: ${PHARA_QUIET_FENCE_WRITER_ENABLED:-0}
+      PHARA_MESSENGER_MENTION_RUNTIME_ENABLED: ${PHARA_MESSENGER_MENTION_RUNTIME_ENABLED:-0}
+      PHARA_CHANNEL_MENTIONS_ENABLED: "0"
+      PHARA_QUIET_FENCE_WRITER_LISTEN_IP: ${PHARA_QUIET_FENCE_WRITER_LISTEN_IP:?reviewed exact private writer address}
+      PHARA_QUIET_FENCE_WRITER_SUBNET: ${PHARA_QUIET_RUNTIME_SUBNET:?reviewed collision-checked private /29}
+      PHARA_MENTION_OWNER_LISTEN_IP: ${PHARA_MENTION_OWNER_LISTEN_IP:?reviewed exact private owner address}
+      PHARA_QUIET_FENCE_SEED_SHA256: ${PHARA_QUIET_VIRGIN_SEED_SHA256:?approved committed seed digest}
+      PHARA_MENTION_AUDIENCE_KEY_ID: ${PHARA_MENTION_AUDIENCE_KEY_ID:?reviewed audience signing key ID}
+    volumes:
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/provisioned/seed.json
+        target: /run/secrets/phara_quiet_fence_seed.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_quiet_fence_writer-receipt-seed
+        target: /run/secrets/phara_quiet_fence_writer-receipt-seed
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_quiet_fence_ring-witness-public
+        target: /run/secrets/phara_quiet_fence_ring-witness-public
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_quiet_fence_ring-permit-public
+        target: /run/secrets/phara_quiet_fence_ring-permit-public
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_quiet_fence_owner-ca.pem
+        target: /run/secrets/phara_quiet_fence_owner-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_quiet_fence_owner-spki
+        target: /run/secrets/phara_quiet_fence_owner-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_quiet_fence_writer-server-cert.pem
+        target: /run/secrets/phara_quiet_fence_writer-server-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_quiet_fence_writer-server-key.pem
+        target: /run/secrets/phara_quiet_fence_writer-server-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_mention_owner-ca.pem
+        target: /run/secrets/phara_mention_owner-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_mention_owner-spki
+        target: /run/secrets/phara_mention_owner-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_mention_messenger-client-cert.pem
+        target: /run/secrets/phara_mention_messenger-client-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_mention_messenger-client-key.pem
+        target: /run/secrets/phara_mention_messenger-client-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_mention_audience-request
+        target: /run/secrets/phara_mention_audience-request
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-runtime/writer/phara_mention_audience-public
+        target: /run/secrets/phara_mention_audience-public
+        read_only: true
+        bind: {create_host_path: false}
+networks:
+  quiet-runtime:
+    internal: true
+    enable_ipv6: false
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${PHARA_QUIET_RUNTIME_SUBNET:?reviewed collision-checked private /29}
+          gateway: ${PHARA_QUIET_RUNTIME_GATEWAY:?reviewed first host in private /29}

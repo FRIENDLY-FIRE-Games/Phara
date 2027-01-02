@@ -56,6 +56,7 @@ type Service struct {
 	visualBoardLiveHandler     http.Handler
 	presenceReview        *presenceReviewCapability
 	presenceIncarnation     string
+	presenceDNDEntryEnabled bool
 	presenceDirectPeerUntil atomic.Int64
 	presenceMembersPeerUntil atomic.Int64
 	// Review-only optional broker, nil in all ordinary constructors/startup.

@@ -153,5 +153,5 @@ func (s Server) discussionsReviewList(w http.ResponseWriter,r *http.Request) {
 	if current.More!=page.More||!reflect.DeepEqual(current.Rows,page.Rows){messageError(w,ErrMessageConflict);return}
 	seen:=map[int64]bool{}
 	for _,id:=range ids{if p,exists:=people[id];exists&&p.AccountID==id&&!seen[id]{page.People=append(page.People,p);seen[id]=true}}
-	response(w,http.StatusOK,page)
+	s.writeDiscussionPage(w,r,currentCap,unread,offset,page)
 }

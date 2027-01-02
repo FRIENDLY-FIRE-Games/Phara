@@ -71,7 +71,7 @@ try{
  await until(()=>requests.some(r=>r.method==="POST"&&r.data?.reference?.kind==="quote"));const quote=requests.find(r=>r.data?.reference?.kind==="quote").data.reference;assert.deepEqual(quote.quote,{start:9,end:15});assert.equal(quote.messageId,root.id);
  await page.getByText("repeat",{exact:true}).waitFor();await body.click({button:"right"});await menu.getByRole("menuitem",{name:"Обсудить в треде"}).click();
  const thread=page.locator(".messenger-thread-panel");await thread.waitFor();await verifyThreadResize(page);const threadEditor=thread.locator('.messenger-message-editor[contenteditable="true"]');await threadEditor.fill("Thread reply");await threadEditor.press("Control+Enter");await thread.getByText("Thread reply",{exact:true}).waitFor();assert.equal(await page.locator(".messenger-chat-main").getByText("Thread reply",{exact:true}).count(),0);
- assert.ok(requests.some(r=>r.data?.threadRootId===root.id));await thread.getByRole("button",{name:"Закрыть тред"}).click();await thread.waitFor({state:"hidden"});
+ assert.ok(requests.some(r=>r.data?.threadRootId===root.id));await thread.getByRole("button",{name:"Закрыть обсуждение"}).click();await thread.waitFor({state:"hidden"});
  await body.click({button:"right"});await menu.getByRole("menuitem",{name:"Закрепить",exact:true}).click();await page.locator(".messenger-pins-strip").waitFor();
  // The same mounted Info panel owns pins, with a genuine loading/error/empty
  // state, internal back and revoked stale row callbacks. The original chat

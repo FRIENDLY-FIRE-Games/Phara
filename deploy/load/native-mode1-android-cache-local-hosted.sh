@@ -89,6 +89,8 @@ grep -F 'PASS actual task detail DTO/role and nonexportable encrypted selected r
 grep -F 'PASS actual task detail process restart, profile isolation, and exact task record removal' "$work/cache.log"
 grep -F 'PASS Messenger older bounded body-only 200/304 prepare with real AndroidKeyStore, fresh cursor/receipts and no persisted capability' "$work/cache.log"
 grep -F 'PASS Messenger older bounded body-only 200/304 restart with real AndroidKeyStore, fresh cursor/receipts and no persisted capability' "$work/cache.log"
+grep -F 'PASS Messenger discussion synthetic prepare with actual raw profile cookie proof, AndroidKeyStore conditional 200/304 and scoped ciphertext/denial' "$work/cache.log"
+grep -F 'PASS Messenger discussion synthetic restart with actual raw profile cookie proof, AndroidKeyStore conditional 200/304 and scoped ciphertext/denial' "$work/cache.log"
 echo 'ANDROID_CACHE_LOCAL_ONLY no remote authentication, no TLS trust change, no live 304, no microphone, no selected renderer/backend proof'
 '''
 Path(sys.argv[1]).write_text(source)

@@ -26,6 +26,7 @@ type OrdinaryVirginEpochOwnerConfig struct {
  PermitPublic ed25519.PublicKey
  Tickets platform.Verifier
  WriterTLS platform.PrivateMTLSConfigReview
+ WriterIP string
 }
 type virginOwnerPending struct{
  prepared prospectiveEpochPrepared
@@ -72,7 +73,9 @@ func(s *Service) ConfigureOrdinaryVirginEpochOperator(parent context.Context,fla
   var scope,inc string
   if e:=tx.QueryRow(ctx,"SELECT p.server_scope::text,e.incarnation::text FROM phara_platform_config p CROSS JOIN phara_presence_review_epoch e WHERE p.singleton AND e.singleton AND e.phase='open'").Scan(&scope,&inc);e!=nil||scope!=input.Pin.Binding.Scope||inc!=input.Pin.Binding.Incarnation{return errProspectivePolicy};return nil
  });e!=nil{return nil,e}
- writer,e:=quietdelivery.NewVirginEpochClient(input.Pin,input.WriterTLS);if e!=nil{return nil,e}
+ var writer *quietdelivery.VirginEpochClient
+ if input.WriterIP!="" {writer,e=quietdelivery.NewPinnedVirginEpochClient(input.Pin,input.WriterTLS,input.WriterIP)}else{writer,e=quietdelivery.NewVirginEpochClient(input.Pin,input.WriterTLS)}
+ if e!=nil{return nil,e}
  op:=&ordinaryVirginEpochOperator{pin:input.Pin,config:c,writer:writer,slot:make(chan struct{},1)}
  s.virginEpochOperator=op
  return func(){op.slot<-struct{}{};defer func(){<-op.slot}();op.closed.Store(true);op.writer.Close();clear(op.config.OwnerKey);clear(op.config.Ring.SigningKey);op.pending=nil},nil

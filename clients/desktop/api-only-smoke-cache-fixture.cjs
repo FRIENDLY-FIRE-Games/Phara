@@ -13,4 +13,5 @@ const {createHash}=require('node:crypto');
   const personalNavigation={visibleTabs:['overview','documents','tasks'],recentSpaces:[7]};
   const personalInbox={unread:1,notifications:[{id:1,source:'document',spaceId:7,documentId:3,title:'Synthetic private inbox',kind:'document-mention',createdAt:'2026-01-01T00:00:00Z',readAt:null}],next:null};
   const personalPages=new Map([['/api/auth/navigation',personalNavigation],['/api/content-notifications',personalInbox],['/api/content-notifications?unread=1',personalInbox]]);
-module.exports={cacheSpace,cachePage,cacheRoute,cacheTag,cacheDetail,detailRoute,detailTag,libraryFolder,libraryTree,libraryDoc,libraryPages,personalNavigation,personalInbox,personalPages};
+function discussionFixture(channelId,rootId){return {rows:[{channelId,rootId,rootDeleted:false,authorId:7,rootAt:"2026-01-01T00:00:00Z",text:"Synthetic followed discussion",replyCount:1,lastAt:"2026-01-01T00:01:00Z",participantIds:[99],unread:1,channelVersion:1}],people:[{accountId:7,displayName:"Alpha",handle:"alpha"},{accountId:99,displayName:"Synthetic participant",handle:"participant"}],more:false};}
+module.exports={discussionFixture,cacheSpace,cachePage,cacheRoute,cacheTag,cacheDetail,detailRoute,detailTag,libraryFolder,libraryTree,libraryDoc,libraryPages,personalNavigation,personalInbox,personalPages};

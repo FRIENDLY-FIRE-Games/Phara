@@ -27,8 +27,23 @@ const proposedPresenceSchema = presence.DirectOwnerReleaseSchema
 // Ordinary stage one is a real self/menu/catalogue route, only on the exact
 // reviewed additive schema after explicit deployment selection. M069 cannot
 // enable; migration proposal is intentionally outside the embedded ledger.
-// Global DND and direct read remain unavailable in this stage.
+// Durable manual DND uses the existing M074 owner choice; optional delivery remains separately gated.
 func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string) error {
+	return s.ConfigureOrdinaryPresenceWithDND(parent, flag, "0")
+}
+
+// The first DND-aware binary is a rollback bridge. It always reads persisted
+// DND and permits exiting it. New entry remains OFF until a separately
+// deployed successor explicitly enables it; the rollback target must already
+// support DND rows. Neither startup nor flag changes erase a saved choice.
+func (s *Service) ConfigureOrdinaryPresenceWithDND(parent context.Context, flag, dndFlag string) error {
+	s.presenceDNDEntryEnabled = false
+	if dndFlag != "" && dndFlag != "0" && dndFlag != "1" {
+		return errOrdinaryPresenceStartup
+	}
+	if dndFlag == "1" && flag != "1" {
+		return errOrdinaryPresenceStartup
+	}
 	if flag == "" || flag == "0" {
 		s.presenceReview = nil
 		s.presenceIncarnation = ""
@@ -65,14 +80,18 @@ func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string)
 		}
 	}
 	var allowed bool
-	if e := s.db.QueryRow(ctx, "SELECT NOT EXISTS(SELECT 1 FROM phara_presence_review_choices WHERE mode NOT IN ('available','away'))").Scan(&allowed); e != nil || !allowed {
+	if e := s.db.QueryRow(ctx, "SELECT NOT EXISTS(SELECT 1 FROM phara_presence_review_choices WHERE mode NOT IN ('available','away','dnd'))").Scan(&allowed); e != nil || !allowed {
 		return errOrdinaryPresenceStartup
 	}
 	s.presenceIncarnation = inc
 	s.presenceDirectPeerUntil.Store(0)
 	s.presenceMembersPeerUntil.Store(0)
 	s.presenceReview = &presenceReviewCapability{Version: 1, Scope: scope, Self: true, Direct: false}
+	s.presenceDNDEntryEnabled = dndFlag == "1"
 	return nil
+}
+func (s *Service) ordinaryPresenceDNDEntryAllowed() bool {
+	return s != nil && s.presenceReview != nil && s.presenceDNDEntryEnabled
 }
 func (s *Service) ordinaryPresenceCurrent(ctx context.Context) bool {
 	if s.presenceReview == nil {
