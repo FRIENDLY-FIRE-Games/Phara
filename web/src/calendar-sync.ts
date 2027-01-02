@@ -1,9 +1,8 @@
-// The calendar of an app: changes wait on the device until the server takes them, and stored
-// answers stand in while there is no network. A browser has no host and works online only.
+// Online Calendar. A protected device store can retain an already queued edit and validators,
+// but no private representation is shown without a fresh authorized current response.
 import { CalendarError, createCalendarApi, type CalendarCategories, type CalendarCategory, type CalendarRange, type CalendarSession } from "./calendar-api.js";
-import { coveringAnswer, createCalendarCache, type CalendarAnswer, type CalendarHost } from "./calendar-cache.js";
+import { createCalendarCache, type CalendarHost } from "./calendar-cache.js";
 import { queuedChange, withoutChange } from "./calendar-enqueue.js";
-import { overlayCategories, overlayRange } from "./calendar-overlay.js";
 import { isOutdated, outdate, sendQueue, type QueuedChange, type QueueResult } from "./calendar-queue.js";
 import type { CalendarRequest } from "./calendar-requests.js";
 
@@ -13,11 +12,36 @@ export type CalendarServer = Pick<ReturnType<typeof createCalendarApi>, "range" 
 export type CalendarSettle = (refusal: CalendarRefusal, server: CalendarServer) => Promise<CalendarRequest | null | undefined>;
 type Cache = ReturnType<typeof createCalendarCache>;
 
-const CATEGORIES = "/api/calendar/categories";
-const unreachable = (error: unknown) => !(error instanceof CalendarError) || error.status === 429 || error.status >= 500;
-const withCategories = (value: CalendarCategories, queue: QueuedChange[]) => ({ ...value, categories: overlayCategories(value.categories, queue) });
-
+// A distinct fixed account/epoch owns each queue, conflict dialog and memory projection.
 export function createCalendarSync(session: CalendarSession, host?: CalendarHost, settle?: CalendarSettle, request?: typeof fetch) {
+  let active: { epoch: number; accountId: number | undefined; sync: ReturnType<typeof createCalendarEpochSync> } | undefined;
+  function selected() {
+    const epoch = session.epoch(), accountId = session.accountId?.();
+    if (epoch === undefined) { active = undefined; throw new CalendarError(401, "auth"); }
+    if (!active || active.epoch !== epoch || active.accountId !== accountId) {
+      const current = () => session.epoch() === epoch && session.accountId?.() === accountId;
+      const assertCurrent = () => { if (!current()) throw new CalendarError(401, "auth"); };
+      const fixed: CalendarSession = {
+        epoch: () => current() ? epoch : undefined,
+        accountId: () => current() ? accountId : undefined,
+        headers: headers => { assertCurrent(); return session.headers(headers); },
+        expired: () => { if (current()) session.expired(); },
+      };
+      active = { epoch, accountId, sync: createCalendarEpochSync(fixed, assertCurrent, host, settle, request) };
+    }
+    return active.sync;
+  }
+  return {
+    range: async (from: string, to: string) => selected().range(from, to),
+    categories: async () => selected().categories(),
+    cached: async (_from: string, _to: string) => ({ range: undefined as CalendarRange | undefined, categories: undefined as CalendarCategories | undefined }),
+    write: async (change: CalendarRequest, key: string) => selected().write(change, key),
+    retry: () => { if (session.epoch() !== undefined) selected().retry(); },
+    pending: async () => selected().pending(),
+  };
+}
+
+function createCalendarEpochSync(session: CalendarSession, assertCurrent: () => void, host?: CalendarHost, settle?: CalendarSettle, request?: typeof fetch) {
   let opened: { epoch: number; cache: Promise<Cache | undefined> } | undefined;
   let screen: CalendarRange = { items: [], tasks: [], blocks: [] };
   let listed: CalendarCategory[] = [];
@@ -26,16 +50,19 @@ export function createCalendarSync(session: CalendarSession, host?: CalendarHost
   const waiting = new Map<string, CalendarRefusal | undefined>();
   // Refused changes that the user left for later are not asked about again until a retry.
   const later = new Set<string>();
-  const overlays = new WeakMap<object, { queue: string; result: unknown }>();
 
   function store(): Promise<Cache | undefined> {
-    const epoch = session.epoch(), device = host;
-    if (!device || epoch === undefined) return Promise.resolve(undefined);
+    assertCurrent();
+    const epoch = session.epoch(), device = host, accountId = session.accountId?.();
+    if (!device || epoch === undefined || accountId === undefined) return Promise.resolve(undefined);
     if (opened?.epoch === epoch) return opened.cache;
-    const cache = device.open().then(found => found.state === "locked" ? undefined : createCalendarCache(device, found.accountId), () => undefined);
+    const cache = device.open().then(found => {
+      assertCurrent();
+      return found.state === "online" && found.accountId === accountId ? createCalendarCache(device, accountId, undefined, assertCurrent) : undefined;
+    }, () => { assertCurrent(); return undefined; });
     const entry = opened = { epoch, cache };
     // A locked or missing store is asked again next time.
-    void cache.then(found => { if (!found && opened === entry) opened = undefined; });
+    void cache.then(found => { if (!found && opened === entry) opened = undefined; }, () => { if (opened === entry) opened = undefined; });
     return cache;
   }
   const api = createCalendarApi(session, request, {
@@ -49,13 +76,16 @@ export function createCalendarSync(session: CalendarSession, host?: CalendarHost
   function flush(cache: Cache) {
     const run = sending.then(async () => {
       for (;;) {
+        assertCurrent();
         const result = await sendQueue(cache.queue, send);
-        if (result.state !== "refused") return;
+        assertCurrent();
+        if (result.state !== "refused") return result;
         const { key } = result.change, direct = waiting.has(key) && !isOutdated(result.change);
         if (direct) waiting.set(key, result);
-        if (later.has(key)) return;
+        if (later.has(key)) return result;
         const next = direct ? null : await settle?.(result, api);
-        if (next === undefined) return void later.add(key);
+        assertCurrent();
+        if (next === undefined) { later.add(key); return result; }
         await cache.queue.update(queue => {
           const rest = !direct && result.code === "calendar-conflict" ? outdate(queue, result.change) : queue;
           return next
@@ -68,65 +98,39 @@ export function createCalendarSync(session: CalendarSession, host?: CalendarHost
     return run;
   }
 
-  // The same answer and queue give the same object, so that a periodic check does not redraw.
-  function overlaid<T extends object>(value: T, queue: QueuedChange[], apply: (value: T, queue: QueuedChange[]) => T): T {
-    if (!queue.length) return value;
-    const text = JSON.stringify(queue), known = overlays.get(value);
-    if (known?.queue === text) return known.result as T;
-    const result = apply(value, queue);
-    overlays.set(value, { queue: text, result });
-    return result;
-  }
-
-  async function read<T extends object>(load: () => Promise<T>, stored: (answers: Map<string, CalendarAnswer>) => unknown, apply: (value: T, queue: QueuedChange[]) => T): Promise<T> {
+  async function read<T extends object>(load: () => Promise<T>): Promise<T> {
     const cache = await store();
-    if (!cache) return load();
-    await flush(cache).catch(() => {});
-    const value = await load().catch(async error => {
-      const kept = unreachable(error) ? stored(await cache.answers()) as T | undefined : undefined;
-      if (!kept) throw error;
-      return kept;
-    });
-    return overlaid(value, await cache.queue.read(), apply);
+    assertCurrent();
+    if (cache) await flush(cache).catch(() => {});
+    assertCurrent();
+    const value = await load(); // exact current 200 or matching 304; never failure fallback
+    assertCurrent();
+    // Pending edits are retained, but do not paint stale objects after ACL revocation.
+    return value;
   }
 
   return {
-    range: (from: string, to: string) => read(() => api.range(from, to), answers => api.cachedRange(from, to) ?? coveringAnswer(answers, from, to), overlayRange)
-      .then(value => screen = value),
-    categories: () => read(api.categories, answers => answers.get(CATEGORIES)?.value, withCategories)
-      .then(value => { listed = value.categories; return value; }),
-    // What is already on the device, for painting before the server replies.
-    async cached(from: string, to: string) {
-      const cache = await store();
-      const memory = api.cachedRange(from, to);
-      if (!cache) return { range: memory, categories: undefined };
-      const answers = await cache.answers(), queue = await cache.queue.read();
-      const kept = memory ?? coveringAnswer(answers, from, to) as CalendarRange | undefined;
-      const range = kept && overlaid(kept, queue, overlayRange);
-      const known = answers.get(CATEGORIES)?.value as CalendarCategories | undefined;
-      const categories = known && overlaid(known, queue, withCategories);
-      if (range) screen = range;
-      if (categories) listed = categories.categories;
-      return { range, categories };
-    },
+    range: (from: string, to: string) => read(() => api.range(from, to))
+      .then(value => { assertCurrent(); return screen = value; }),
+    categories: () => read(api.categories)
+      .then(value => { assertCurrent(); listed = value.categories; return value; }),
     async write(request: CalendarRequest, key: string): Promise<void> {
       const cache = await store();
+      assertCurrent();
       if (!cache) return void await send(request, key);
       waiting.set(key, undefined);
       try {
-        let added: QueuedChange | undefined;
         await cache.queue.update(queue => {
-          added = queue.some(change => change.key === key) ? undefined : queuedChange(queue, key, request, screen, listed);
+          const added = queue.some(change => change.key === key) ? undefined : queuedChange(queue, key, request, screen, listed);
           return added ? [...queue, added] : queue;
         });
-        if (added) {
-          screen = overlayRange(screen, [added]);
-          listed = overlayCategories(listed, [added]);
-        }
+        assertCurrent();
         // A failure here loses nothing: the change is already queued.
-        await flush(cache).catch(() => {});
+        const result = await flush(cache).catch(() => undefined);
+        assertCurrent();
         const refusal = waiting.get(key);
         if (refusal) throw new CalendarError(refusal.status, refusal.code);
+        if (!result || result.state !== "sent") throw new CalendarError(503, "calendar-queued");
       } finally {
         waiting.delete(key);
       }
@@ -134,7 +138,10 @@ export function createCalendarSync(session: CalendarSession, host?: CalendarHost
     retry: () => later.clear(),
     async pending() {
       const cache = await store();
-      return cache ? (await cache.queue.read()).length : 0;
+      assertCurrent();
+      const count = cache ? (await cache.queue.read()).length : 0;
+      assertCurrent();
+      return count;
     },
   };
 }

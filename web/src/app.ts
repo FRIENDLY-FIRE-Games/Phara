@@ -432,6 +432,7 @@ function refreshBoardRead(){
 }
 const calendar = mountCalendarView(document.querySelector<HTMLElement>("#calendar-view")!, {
   epoch: () => verifiedSession && confirmedAccount && !account.hidden ? sessionEpoch : undefined,
+  accountId: () => confirmedAccount,
   headers: nativeSessionHeaders,
   expired: invalidateBoundSession,
 });

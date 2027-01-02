@@ -11,6 +11,7 @@ export type CalendarSaved = { id: number; version: number };
 export type CalendarSession = {
   // Undefined while there is no verified session.
   epoch: () => number | undefined;
+  accountId?: () => number | undefined;
   headers: (init?: HeadersInit) => HeadersInit | undefined;
   expired: () => void;
 };
@@ -24,6 +25,7 @@ export class CalendarError extends Error {
 }
 
 const KEPT = 12;
+const validTag = (tag: unknown): tag is string => typeof tag === "string" && /^"phara-calendar-v1-[a-f0-9]{64}"$/.test(tag);
 const rangeRoute = (from: string, to: string) => `/api/calendar/range?from=${from}&to=${to}`;
 
 // The copy of the answers that an app keeps on the device.
@@ -53,6 +55,7 @@ export function createCalendarApi(session: CalendarSession, request: typeof fetc
   }
 
   async function send(epoch: number, route: string, method: string, headers?: Record<string, string>, body?: string) {
+    same(epoch);
     const response = await request(route, { method, headers: session.headers(headers), body, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) });
     same(epoch);
     if (response.status === 401) {
@@ -81,19 +84,34 @@ export function createCalendarApi(session: CalendarSession, request: typeof fetc
 
   async function read<T>(route: string): Promise<T> {
     const epoch = current();
-    const known = cache.get(route) ?? await kept?.get(route).catch(() => undefined);
+    const candidate = cache.get(route) ?? await kept?.get(route).catch(() => undefined);
     same(epoch);
-    const response = await send(epoch, route, "GET", known ? { "If-None-Match": known.tag } : undefined);
-    if (response.status === 304 && known) {
+    const known = candidate && validTag(candidate.tag) ? candidate : undefined;
+    let response: Response;
+    try { response = await send(epoch, route, "GET", known ? { "If-None-Match": known.tag } : undefined); }
+    catch (error) { cache.delete(route); throw error; }
+    if (response.status === 304) {
+      if (!known || response.headers.get("ETag") !== known.tag || response.headers.get("Cache-Control") !== "no-store" || response.body !== null) {
+        cache.delete(route);
+        same(epoch);
+        await kept?.drop(route).catch(() => {});
+        same(epoch);
+        throw new CalendarError(409, "calendar-cache-validator");
+      }
       remember(route, known);
       return known.value as T;
     }
     // A refused or failed read must not leave the earlier answer on screen.
     cache.delete(route);
-    if (response.status === 403 || response.status === 404) await kept?.drop(route).catch(() => {});
+    if (response.status === 403 || response.status === 404) {
+      same(epoch);
+      await kept?.drop(route).catch(() => {});
+      same(epoch);
+    }
     const value = await parse(epoch, response);
     const tag = response.headers.get("ETag");
-    if (tag) {
+    if (validTag(tag) && response.headers.get("Cache-Control") === "no-store") {
+      same(epoch);
       remember(route, { tag, value });
       await kept?.set(route, { tag, value }).catch(() => {});
       same(epoch);

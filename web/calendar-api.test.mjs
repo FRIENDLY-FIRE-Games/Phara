@@ -13,13 +13,15 @@ function setup(...replies) {
   });
   return {api, state};
 }
-const page = value => new Response(JSON.stringify(value), {status:200, headers:{ETag:'"one"'}});
+const tag='"phara-calendar-v1-'+'a'.repeat(64)+'"';
+const headers={ETag:tag,"Cache-Control":"no-store"};
+const page = value => new Response(JSON.stringify(value), {status:200, headers});
 
 test("calendar reads revalidate the kept answer",async()=>{
-  const {api, state} = setup(page({items:[1]}), new Response(null,{status:304}), new Response('{"error":"calendar-forbidden"}',{status:403}));
+  const {api, state} = setup(page({items:[1]}), new Response(null,{status:304,headers}), new Response('{"error":"calendar-forbidden"}',{status:403}));
   const first = await api.range("2027-01-04","2027-01-10");
   assert.equal(await api.range("2027-01-04","2027-01-10"), first);
-  assert.equal(state.calls[1].headers["If-None-Match"], '"one"');
+  assert.equal(state.calls[1].headers["If-None-Match"], tag);
   await assert.rejects(api.range("2027-01-04","2027-01-10"), {status:403, message:"calendar-forbidden"});
   assert.equal(api.cachedRange("2027-01-04","2027-01-10"), undefined);
 });
@@ -44,4 +46,13 @@ test("calendar writes carry the caller's key and report refusals",async()=>{
   await assert.rejects(api.write("DELETE","/api/calendar/items/7?version=1","key-2"), {status:409, message:"calendar-conflict"});
   await assert.rejects(api.write("DELETE","/api/calendar/items/7?version=1","key-3"), {status:401});
   assert.equal(state.expired, 1);
+});
+
+test("a missing or wrong validator on 304 never releases retained content",async()=>{
+ const {api,state}=setup(page({items:[1]}),new Response(null,{status:304,headers:{ETag:'"wrong"',"Cache-Control":"no-store"}}),page({items:[2]}));
+ await api.range("2027-01-04","2027-01-10");
+ await assert.rejects(api.range("2027-01-04","2027-01-10"),{status:409,message:"calendar-cache-validator"});
+ assert.equal(api.cachedRange("2027-01-04","2027-01-10"),undefined);
+ assert.deepEqual(await api.range("2027-01-04","2027-01-10"),{items:[2]});
+ assert.equal(state.calls[2].headers,undefined);
 });

@@ -41,17 +41,23 @@ export function coveringAnswer(answers: Map<string, CalendarAnswer>, from: strin
   })?.[1].value;
 }
 
-export function createCalendarCache(host: CalendarHost, accountId: number, limit = LIMIT) {
+export function createCalendarCache(host: CalendarHost, accountId: number, limit = LIMIT, assertCurrent = () => {}) {
   let tail: Promise<unknown> = Promise.resolve();
-  const read = async () => decode((await host.load(accountId)).data);
+  const read = async () => { assertCurrent(); const found = await host.load(accountId); assertCurrent(); return decode(found.data); };
 
   // Another tab may save meanwhile; the edit is then applied to its copy.
   function change(edit: (copy: Copy) => Copy) {
     const result = tail.then(async () => {
       for (let attempt = 0; attempt < 5; attempt++) {
+        assertCurrent();
         const { revision, data } = await host.load(accountId);
+        assertCurrent();
         const copy = decode(data), next = edit(copy);
-        if (next === copy || (await host.save(accountId, revision, encode(next, limit))).saved) return;
+        if (next === copy) return;
+        assertCurrent();
+        const saved = await host.save(accountId, revision, encode(next, limit));
+        assertCurrent();
+        if (saved.saved) return;
       }
       throw new Error("calendar-busy");
     });
