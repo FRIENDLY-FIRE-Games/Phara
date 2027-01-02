@@ -11,9 +11,11 @@ async function run(){
  const tempRoot=await fs.realpath(os.tmpdir()),temp=await fs.mkdtemp(path.join(tempRoot,'phara-api-only-smoke-'));let app;const servers=[],records=[],sockets=new Set();let phase='setup';
  const hardDeadline=setTimeout(()=>{console.error('API-only smoke timeout: '+phase);try{app?.process().kill();}catch{};process.exit(1);},packagedPath?180000:100000);
  try{
-  const cert=path.join(temp,'cert.pem'),key=path.join(temp,'key.pem');
-  execFileSync(process.env.PHARA_SMOKE_OPENSSL||'C:/Program Files/Git/usr/bin/openssl.exe',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',key,'-out',cert,'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1',...(packagedPath?['-addext','basicConstraints=critical,CA:FALSE','-addext','keyUsage=critical,digitalSignature,keyEncipherment','-addext','extendedKeyUsage=serverAuth']:[])],{stdio:'ignore',windowsHide:true,timeout:15000});
+  const cert=path.join(temp,'cert.pem'),key=path.join(temp,'key.pem'),openssl=process.env.PHARA_SMOKE_OPENSSL||'C:/Program Files/Git/usr/bin/openssl.exe';
+  const generated=packagedPath?require('./fixture-windows-trust.cjs').createFixtureCertificates(temp,openssl):undefined;
+  if(!generated)execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',key,'-out',cert,'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1'],{stdio:'ignore',windowsHide:true,timeout:15000});
   const certBytes=await fs.readFile(cert),keyBytes=await fs.readFile(key),certificate=new X509Certificate(certBytes),fingerprint=certificate.fingerprint256.replaceAll(':','').toLowerCase();
+  const rootPath=generated?.root,rootCertificate=rootPath?new X509Certificate(await fs.readFile(rootPath)):undefined;
   const bodyBytes=Buffer.alloc(2*1024*1024,0x71);
   let otherOrigin='',cachePhase=false,cacheDenied=false,historyPhase=false,historyDenied=false,historyRestarted=false,libraryDenied=false,listDenied=false,personalDenied=false;
   const peerID='00000000-0000-4000-8000-000000000025',newPeerID='00000000-0000-4000-8000-000000000026',membershipProof='M'.repeat(43),receiptBefore='T'.repeat(43),receiptAfter='U'.repeat(43);
@@ -142,8 +144,8 @@ async function run(){
   }
   const a=await fixture('Alpha','A'.repeat(43),7),b=await fixture('Beta','B'.repeat(43),8);otherOrigin=b;
   const profile=path.join(temp,'profile');await fs.mkdir(profile);const harness=path.join(temp,'main.cjs');
-  const fixtureLaunch=packagedPath?require('./fixture-windows-trust.cjs').createFixtureLaunch(cert,key,certificate,{profile,origins:[a,b]}):undefined;
-  const launchEnv={...(fixtureLaunch?.env??process.env),PHARA_BUNDLED_UI:'1',NODE_EXTRA_CA_CERTS:cert};
+  const fixtureLaunch=packagedPath?require('./fixture-windows-trust.cjs').createFixtureLaunch(cert,key,certificate,{profile,origins:[a,b],rootPath,rootCertificate}):undefined;
+  const launchEnv={...(fixtureLaunch?.env??process.env),PHARA_BUNDLED_UI:'1',NODE_EXTRA_CA_CERTS:rootPath??cert};
   let negativeOrigin='',negativeRequests=0;
   if(packagedPath){
    // Different ephemeral loopback leaf: never authorized by the launch pin or
@@ -159,8 +161,11 @@ async function run(){
   await fs.writeFile(harness,`const {app,dialog}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.setPath('sessionData',${JSON.stringify(profile)});app.on('browser-window-created',(_e,w)=>w.hide());app.on('session-created',ses=>{ses.setCertificateVerifyProc((request,callback)=>{const expected=request.hostname==='127.0.0.1'&&new (require('node:crypto').X509Certificate)(request.certificate.data).fingerprint256.replaceAll(':','').toLowerCase()===${JSON.stringify(fingerprint)};callback(expected?0:-3);});});app.on('certificate-error',(event,_contents,url,_error,certificate,callback)=>{const expected=${JSON.stringify([a,b])}.includes(new URL(url).origin)&&new (require('node:crypto').X509Certificate)(certificate.data).fingerprint256.replaceAll(':','').toLowerCase()===${JSON.stringify(fingerprint)};if(expected){event.preventDefault();callback(true);}else callback(false);});const oldDialog=dialog.showMessageBox;dialog.showMessageBox=(win,opts)=>opts?.title==='Добавить сервер?'?Promise.resolve({response:0}):oldDialog(win,opts);require(${JSON.stringify(mainPath)});`);
   phase='launch';app=await _electron.launch({executablePath:electronPath,args:fixtureLaunch?[...fixtureLaunch.args]:[harness],env:launchEnv,timeout:20000});
   if(packagedPath){const identity=await app.evaluate(({app})=>({packaged:app.isPackaged,exe:app.getPath('exe'),userData:app.getPath('userData')}));assert.equal(identity.packaged,true);assert.equal(path.relative(path.resolve(packagedPath),path.resolve(identity.exe)),'');assert.equal(path.relative(path.resolve(profile),path.resolve(identity.userData)),'','packaged app must use disposable profile');}
-  if(packagedPath){
+  const verifyPackagedTLS=async()=>{
    phase='exact process-local TLS fixture admission';
+   const nodeAdmission=await app.evaluate(require('./fixture-windows-trust.cjs').admitFixtureNodeCA,{pem:certificate.toString(),rootPem:rootCertificate.toString(),pin:fixtureLaunch.pin,profile,exe:packagedPath,fingerprint:certificate.fingerprint256,rootFingerprint:rootCertificate.fingerprint256});
+   assert.equal(nodeAdmission.verified,true,'exact packaged Node CA admission unavailable');
+   console.log('Verified exact thread-local Node fixture root ('+nodeAdmission.version+').');
    const checks=await app.evaluate(async({app,session},{allowed,denied,pin})=>{
     const cli=app.commandLine,isolated=session.fromPartition('phara-synthetic-tls-admission');
     const check=async(fetcher,url,expectDenied=false)=>{try{const r=await fetcher(url,{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(6000)});await r.body?.cancel();return !expectDenied&&r.ok;}catch(e){const code=String(e?.cause?.code??e?.code??e?.message??'');return expectDenied&&/CERT_AUTHORITY_INVALID|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT_LOCALLY/.test(code);}};
@@ -169,7 +174,8 @@ async function run(){
    assert.deepEqual(checks,{pin:true,broad:false,chromiumAllowed:true,chromiumDenied:true,nodeAllowed:true,nodeDenied:true},'exact packaged process-local TLS fixture admission failed');
    assert.equal(negativeRequests,0,'unmatched certificate reached HTTP handler');
    console.log('PASS exact ephemeral SPKI accepted in isolated packaged Chromium and matching Node leaf; unrelated certificate denied');
-  }
+  };
+  if(packagedPath)await verifyPackagedTLS();
   let shell=await app.firstWindow();shell.setDefaultTimeout(10000);
   const guests=()=>app.evaluate(({webContents})=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith('https://127.0.0.1:')).map(c=>({id:c.id,url:c.getURL()})));
   const evalGuest=(id,script)=>app.evaluate(({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});
@@ -244,9 +250,15 @@ async function run(){
    fixtureDecipher.setAAD(Buffer.from('phara-messenger-history-v1\n'+JSON.stringify([1,a,scopeID,fixtureProfile,7,channelID])+'\n'+membershipProof));fixtureDecipher.setAuthTag(historyDisk.subarray(18+wrappedLen,34+wrappedLen));
    const fixturePlain=Buffer.concat([fixtureDecipher.update(historyDisk.subarray(34+wrappedLen)),fixtureDecipher.final()]);
    try{const parsed=JSON.parse(fixturePlain.toString('utf8'));assert.deepEqual(parsed.messages.map(m=>m.id),[messageID,peerID]);assert.ok(parsed.messages.every(m=>!Object.hasOwn(m,'receiptToken')&&!Object.hasOwn(m,'receiptSummary')));assert.ok(!fixturePlain.includes(Buffer.from(receiptBefore))&&!fixturePlain.includes(Buffer.from(membershipProof)));}finally{fixtureKey.fill(0);fixturePlain.fill(0);}
+   // Persist an idle launcher route across the process restart so no Messenger
+   // broker runs before the exact new process's Node CA fixture is admitted.
+   await evalGuest(aid,`location.assign('/?service=launcher');true`);
+   await waitFor(()=>evalGuest(aid,`!!document.querySelector('#service-launcher:not([hidden])')`),'idle launcher before actual process restart');
+   await waitFor(async()=>{try{return JSON.parse(await fs.readFile(path.join(profile,'multi-server-v1.json'),'utf8')).servers.find(s=>s.origin===a)?.tabs.some(t=>t.service==='launcher');}catch{return false;}},'durable idle launcher route');
    const beforeHistoryRestart=records.length;
    phase='packaged native cache restart';await app.close();app=undefined;historyRestarted=true;
    app=await _electron.launch({executablePath:electronPath,args:[...fixtureLaunch.args],env:launchEnv,timeout:20000});
+   await verifyPackagedTLS();
    shell=await app.firstWindow();shell.setDefaultTimeout(10000);menu=require('./context-menu-fixture.cjs').contextFixture(app,shell,waitFor);
    aid=(await waitFor(async()=> (await guests()).find(g=>g.url.startsWith(a+'/')),'restored Alpha native tab')).id;
    await selectHistory(aid);

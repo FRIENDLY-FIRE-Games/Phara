@@ -48,10 +48,12 @@ test("installed acceptance is hosted-only and verifies exact artifact, profile a
  assert.match(trust,/createHash\('sha256'\)\.update\(spki\)\.digest\('base64'\)/);
  assert.match(trust,/--user-data-dir=\$\{profile\}/);assert.match(trust,/--ignore-certificate-errors-spki-list=\$\{pin\}/);
  assert.match(trust,/initial synthetic profile must be empty/);assert.match(trust,/GITHUB_ACTIONS/);
+ assert.match(trust,/tls\.getCACertificates\('default'\)/);assert.match(trust,/tls\.setDefaultCACertificates\(\[\.\.\.list,rootPem\]\)/);
+ assert.match(smoke,/app\.evaluate\(require\('\.\/fixture-windows-trust\.cjs'\)\.admitFixtureNodeCA/);assert.match(smoke,/await verifyPackagedTLS\(\);/);
  assert.doesNotMatch(trust,/X509Store|certutil|LocalMachine|CERT_SYSTEM_STORE_LOCAL_MACHINE/);
  assert.doesNotMatch(trust,/--ignore-certificate-errors(?:['"\`\s=]|$)|NODE_TLS_REJECT_UNAUTHORIZED\s*=(?!=)/);
  assert.doesNotMatch(packaging,/fixture-windows-trust|api-only-smoke/);
- assert.doesNotMatch(main,/ignore-certificate-errors|fixture-windows-trust|NODE_TLS_REJECT_UNAUTHORIZED/);
+ assert.doesNotMatch(main,/ignore-certificate-errors|fixture-windows-trust|NODE_TLS_REJECT_UNAUTHORIZED|setDefaultCACertificates/);
  assert.match(emulator,/test -r \/dev\/kvm && test -w \/dev\/kvm/);assert.match(emulator,/ro\.kernel\.qemu/);assert.match(emulator,/test "\$\(adb devices/);assert.match(emulator,/installed\.apk/);
  assert.match(device,/hosted rehearsal only/);assert.match(device,/cross-port cookie leakage/);assert.match(device,/remote UI asset was fetched/);assert.match(device,/isolated remembered session after relaunch/);
  const cleanup=job("cleanup-artifacts","prune-releases");assert.match(cleanup,/needs\.android-install-acceptance\.result == 'success'/);
