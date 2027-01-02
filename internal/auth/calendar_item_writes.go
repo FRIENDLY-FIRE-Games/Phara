@@ -42,7 +42,14 @@ func (input *calendarItemInput) prepare() error {
 	if input.Scope == "this" {
 		input.Rule = nil
 	}
-	if input.Schedule.Validate(input.Rule) != nil {
+	rule := input.Rule
+	// A moved series takes its end date with it, so the end is checked after the move.
+	if rule != nil && (input.Scope == "following" || input.Scope == "all") {
+		open := *rule
+		open.Until = ""
+		rule = &open
+	}
+	if input.Schedule.Validate(rule) != nil {
 		return calendarInputError("calendar-schedule")
 	}
 	return nil
@@ -63,6 +70,7 @@ func (s *Service) createCalendarItem(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input, 64<<10) {
 		return
 	}
+	input.Scope, input.Occurrence = "", ""
 	if err := input.prepare(); err != nil {
 		calendarError(w, err)
 		return
@@ -120,6 +128,14 @@ func calendarOccurrence(item calendarItem, value string) (day, anchor time.Time,
 	return day, anchor, nil
 }
 
+// checkCalendarSeries refuses a rule that does not fit the schedule that would be stored.
+func checkCalendarSeries(item calendarItem) error {
+	if item.schedule.Validate(item.rule) != nil {
+		return calendarInputError("calendar-schedule")
+	}
+	return nil
+}
+
 func changeCalendarItem(ctx context.Context, tx pgx.Tx, item calendarItem, input calendarItemInput) (calendarSaved, error) {
 	saved := calendarSaved{ID: item.id}
 	var err error
@@ -161,6 +177,9 @@ func changeCalendarItem(ctx context.Context, tx pgx.Tx, item calendarItem, input
 			rest = rest.Moved(days)
 			next.rule = &rest
 		}
+		if err := checkCalendarSeries(next); err != nil {
+			return saved, err
+		}
 		head := item.rule.EndingBefore(day)
 		item.rule = &head
 		if _, err := updateCalendarItem(ctx, tx, item); err != nil {
@@ -184,6 +203,9 @@ func changeCalendarItem(ctx context.Context, tx pgx.Tx, item calendarItem, input
 				moved := item.rule.Moved(days)
 				next.rule = &moved
 			}
+		}
+		if err := checkCalendarSeries(next); err != nil {
+			return saved, err
 		}
 		if saved.Version, err = updateCalendarItem(ctx, tx, next); err != nil {
 			return saved, err
