@@ -79,3 +79,32 @@ the provider is identified. Required additional acceptance:
 
 Local proof is only the new Java metadata/route test and existing source
 audit; it is not signed Android device, provider, KeyStore or live server proof.
+
+## Current 9f02 grouped source review
+
+The previous exact API36 synthetic/provider and KeyStore lifecycle run 53158560051
+succeeded on its earlier reviewed test source. It is not proof of the current
+merged-source signed installer, Activity route, or actual backend. This branch
+integrates that previously dormant code and the renderer handoff, while
+APPROVED remains false. Release mode0 stays completely off. Mode1 needs the
+separately accepted exact signed installer-authenticated asset package and real
+provider/canonical backend fixture.
+
+The renderer requests only the fixed board-page read plus a random correlation
+ID: no URL, account, cookie, body, selector, or path. The current mounted
+authority and serverScope gates remain in app.ts; fallback always uses the
+ordinary scoped live request. One outstanding request per frame, timeout/abort
+and replay correlation prevent a response for an old query from satisfying a
+new query. Broker replies include the actual authenticated serverScope. Neither
+offline nor stale data is returned. Explicit logout, known account switch and
+profile removal cancel current work and schedule conservative purge of the
+dedicated KeyStore alias namespace and bounded opaque files on the same worker;
+ordinary pause/app restart does not purge. A failed cleanup disables further
+native reads for that Activity; its remaining encrypted records cannot be
+released without fresh authenticated scope and real matching 304.
+
+Current proof: local JDK synthetic AEAD/atomic-file/restart/304/denial/revocation
+and strict cookie/route checks; local renderer correlation/fallback tests. Real
+ordinary official APK compile, signed installation, selected-frame mode1
+provider/renderer/backend and actual restart read remain required before enabling
+the reviewed gate. No microphone or all-content/offline claim.

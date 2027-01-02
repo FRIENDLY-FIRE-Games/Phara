@@ -111,6 +111,7 @@ public final class MainActivity extends Activity {
     private PendingSave pendingSave; private boolean saveWriting;
     private final ExecutorService taskPageExecutor=TaskPageLiveBroker.APPROVED?Executors.newSingleThreadExecutor():null;
     private PendingTaskPage pendingTaskPage;
+    private volatile boolean taskPageCacheFailed;
 
     /** Only an already validated visible native tab may request this one fixed representation. */
     private final class PendingTaskPage implements TaskPageLiveBroker.Host {
@@ -118,10 +119,10 @@ public final class MainActivity extends Activity {
         final CookieManager manager;
         final TaskPageLiveBroker.Binding initial;
         final String initialCookie;
-        final JavaScriptReplyProxy reply;
+        final JavaScriptReplyProxy reply; final String requestId;
         volatile boolean cancelled;
-        PendingTaskPage(LiveTab item,JavaScriptReplyProxy reply) throws Exception {
-            this.item=item;this.reply=reply;
+        PendingTaskPage(LiveTab item,JavaScriptReplyProxy reply,String requestId) throws Exception {
+            this.item=item;this.reply=reply;this.requestId=requestId;
             manager=WebViewCompat.getProfile(item.view).getCookieManager();
             initial=captureUI();
             initialCookie=currentCookieUI();
@@ -167,8 +168,8 @@ public final class MainActivity extends Activity {
         void finish(TaskPageLiveBroker.Result result) {
             try {
                 if(pendingTaskPage!=this||!initial.same(captureUI())||!initialCookie.equals(cookie(initial)))return;
-                JSONObject message=newMessage("taskPageResult");
-                if(result!=null)message.put("page",new JSONObject(new String(result.body,java.nio.charset.StandardCharsets.UTF_8))).put("reused",result.reused);
+                JSONObject message=newMessage("taskPageResult").put("id",requestId);
+                if(result!=null)message.put("page",new JSONObject(new String(result.body,java.nio.charset.StandardCharsets.UTF_8))).put("reused",result.reused).put("serverScope",result.serverScope);
                 else message.put("page",JSONObject.NULL);
                 reply.postMessage(message.toString());
             }catch(Exception denied){/* fail closed */}
@@ -178,13 +179,19 @@ public final class MainActivity extends Activity {
     private void cancelTaskPage(LiveTab item){
         if(pendingTaskPage!=null&&(item==null||pendingTaskPage.item==item))pendingTaskPage.cancelled=true;
     }
+    private void invalidateTaskPageCache(){
+        cancelTaskPage(null);if(taskPageExecutor==null)return;
+        try{taskPageExecutor.execute(()->{try{if(!new AndroidTaskPageStore(getApplicationContext()).invalidateAll())taskPageCacheFailed=true;}catch(Exception denied){taskPageCacheFailed=true;}});}catch(Exception denied){taskPageCacheFailed=true;}
+    }
     private void handleTaskPage(LiveTab item,String data,JavaScriptReplyProxy reply){
-        if(!TaskPageLiveBroker.APPROVED||taskPageExecutor==null||!"read".equals(data)||pendingTaskPage!=null)return;
+        if(!TaskPageLiveBroker.APPROVED||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null)return;
         try{
-            PendingTaskPage pending=new PendingTaskPage(item,reply);pendingTaskPage=pending;
+            JSONObject request=new JSONObject(data);String id=request.optString("id");
+            if(request.length()!=2||!"read".equals(request.optString("action"))||!TaskPageRepresentation.uuid(id))return;
+            PendingTaskPage pending=new PendingTaskPage(item,reply,id);pendingTaskPage=pending;
             taskPageExecutor.execute(()->{
                 TaskPageLiveBroker.Result result=null;
-                try{if(!pending.cancelled)result=new TaskPageLiveBroker(pending,new AndroidTaskPageValidator(),
+                try{if(!pending.cancelled&&!taskPageCacheFailed)result=new TaskPageLiveBroker(pending,new AndroidTaskPageValidator(),
                     new TaskPageHttpsTransport(),new AndroidTaskPageStore(getApplicationContext())).read();}
                 catch(Exception denied){/* fail closed */}
                 TaskPageLiveBroker.Result completed=result;
@@ -655,7 +662,7 @@ public final class MainActivity extends Activity {
                 long nextAccount=now?UnreadBadges.integer(context.opt("accountId")):0;if(now&&"system-console".equals(service)&&nextAccount<=0)return;
                 boolean newLogin=item.knownContext&&now&&(!item.signedIn||item.badgeAccountId>0&&nextAccount>0&&item.badgeAccountId!=nextAccount);
                 if(item.badgeAccountId!=nextAccount){cancelSave(item);cancelTaskPage(item);}
-                if(item.knownContext&&item.signedIn&&(!now||newLogin)){cancelSave(item);revokeVoice(item);item.generation++;}
+                if(item.knownContext&&item.signedIn&&(!now||newLogin)){invalidateTaskPageCache();cancelSave(item);revokeVoice(item);item.generation++;}
                 item.shell=reply;item.signedIn=now;item.badgeAccountId=nextAccount;item.knownContext=true;
                 if(newLogin){item.server.clearDisplay(item.tab);for(LiveTab other:live.values())if(other!=item&&other.server==item.server){cancelSave(other);revokeVoice(other);other.signedIn=false;other.badgeAccountId=0;other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}}
                 item.tab.title=item.signedIn?ServerProbe.label(context.optString("title"),"Новая вкладка"):"Вход";
@@ -681,7 +688,7 @@ public final class MainActivity extends Activity {
             }else if("openExternal".equals(action)){
                 openExternal(item,request.optString("url"));
             }else if("sessionEnded".equals(action)&&item.shell!=null){
-                item.server.clearDisplay(null);cancelSave(item);revokeVoice(item);item.signedIn=false;item.badgeAccountId=0;item.generation++;item.clearEmoji();
+                item.server.clearDisplay(null);invalidateTaskPageCache();cancelSave(item);revokeVoice(item);item.signedIn=false;item.badgeAccountId=0;item.generation++;item.clearEmoji();
                 for(LiveTab other:live.values())if(other!=item&&other.server==item.server){cancelSave(other);revokeVoice(other);other.signedIn=false;other.badgeAccountId=0;other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}
                 save();if(item.server.id.equals(registry.active))renderToolbar();
             }
@@ -802,7 +809,7 @@ public final class MainActivity extends Activity {
                 prepareTabs(targets,allowed->{if(!allowed){toast("Сначала сохраните изменения.");return;}
                     boolean legacy=NativeRegistry.LEGACY.equals(server.profile);
                     if(legacy){registry.legacyClearPending=true;save();for(LiveTab target:targets)target.view.clearCache(true);}
-                    for(LiveTab target:targets)destroyView(target);registry.servers.remove(server);validated.remove(server.id);
+                    invalidateTaskPageCache();for(LiveTab target:targets)destroyView(target);registry.servers.remove(server);validated.remove(server.id);
                     if(!legacy)registry.deletePending.add(server.profile);registry.active=registry.servers.isEmpty()?null:registry.servers.get(0).id;save();retryProfileDeletion();if(legacy)clearLegacy();
                     NativeRegistry.Server next=registry.server(registry.active);if(next==null)chooser();else selectServer(next);
                 });

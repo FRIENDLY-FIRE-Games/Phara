@@ -25,7 +25,7 @@ final class TaskPageLiveBroker {
     interface Validator extends TaskPageRepresentation.PageValidator { String currentServerScope(byte[] bytes,long account) throws Exception; }
     static final class Reply { final int status;final String etag,cacheControl;final byte[] body;Reply(int status,String etag,String cacheControl,byte[] body){this.status=status;this.etag=etag;this.cacheControl=cacheControl;this.body=body;} }
     interface Transport { Reply get(Binding binding,String cookie,boolean session,boolean optIn,String etag) throws Exception; }
-    static final class Result { final byte[] body; final boolean reused;Result(byte[] body,boolean reused){this.body=body.clone();this.reused=reused;} }
+    static final class Result { final byte[] body; final boolean reused;final String serverScope;Result(byte[] body,boolean reused,String serverScope){this.body=body.clone();this.reused=reused;this.serverScope=serverScope;} }
     private final Host host;private final Validator validator;private final Transport transport;private final TaskPageRepresentation.Store store;private long request;
     TaskPageLiveBroker(Host host,Validator validator,Transport transport,TaskPageRepresentation.Store store){this.host=host;this.validator=validator;this.transport=transport;this.store=store;}
     synchronized void cancel(){request++;}
@@ -41,6 +41,6 @@ final class TaskPageLiveBroker {
         if(r.status==401||r.status==403||r.status==404){store.remove(scope);return null;}
         if(r.status==304){reused=prior!=null&&prior.etag.equals(r.etag)&&"no-store".equals(r.cacheControl)&&(r.body==null||r.body.length==0);if(!reused){store.remove(scope);normal=true;r=call(binding,cookie,n,false,false,null);if(r.status==401||r.status==403||r.status==404){store.remove(scope);return null;}}}
         byte[] body;if(reused)body=prior.body;else{if(r.status!=200||r.body==null||r.body.length==0)return null;boolean lf=r.body[r.body.length-1]=='\n';body=lf?Arrays.copyOf(r.body,r.body.length-1):r.body.clone();if(body.length>TaskPageRepresentation.MAX_BODY)return null;if(!normal&&lf&&"no-store".equals(r.cacheControl)&&TaskPageRepresentation.tag(r.etag)){next=new TaskPageRepresentation.Record(r.etag,body);if(!TaskPageRepresentation.exact(scope,next,validator)){store.remove(scope);return null;}}else{store.remove(scope);if(!normal&&r.etag!=null)return null;String role=validator.memberRole(body);if(!"reader".equals(role)&&!"editor".equals(role))return null;}}
-        if(!actualScope.equals(session(binding,cookie,n))){store.remove(scope);return null;}check.run();if(reused)store.touch(scope,check);else if(next!=null){store.remove(scope);store.write(scope,next,check);}check.run();return new Result(body,reused);
+        if(!actualScope.equals(session(binding,cookie,n))){store.remove(scope);return null;}check.run();if(reused)store.touch(scope,check);else if(next!=null){store.remove(scope);store.write(scope,next,check);}check.run();return new Result(body,reused,actualScope);
     }catch(Exception denied){return null;}finally{if(prior!=null)prior.clear();if(next!=null)next.clear();}}
 }

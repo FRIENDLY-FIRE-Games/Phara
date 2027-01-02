@@ -32,6 +32,7 @@ import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
 import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
+import {androidTaskPagePort,readAndroidTaskPage} from "./android-task-page-cache.js";
 import {createTaskPageCache,createFolderPageCache,createDocumentPageCache,createEditableDocumentPageCache,createDocumentVersionCache,createTaskDetailCache,assertEmptyScoped304,taskDetailPageRoute,versionPageRoute,taskPageRoute,folderPageRoute,documentPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import {setupWorkspaceQuietControl} from "./workspace-quiet-control.js";
@@ -267,8 +268,9 @@ async function taskPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
     return !signal?.aborted&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
   };
   const native=(window as Window&{pharaTaskPageCache?:{read():Promise<{page:T;source:"live-200"|"live-304";serverScope:string}|undefined>}}).pharaTaskPageCache;
-  if(native&&route===`/api/spaces/${a.space}/tasks?board=1`&&current()){
-    const result=await native.read().catch(()=>undefined);
+  const android=androidTaskPagePort();
+  if((native||android)&&route===`/api/spaces/${a.space}/tasks?board=1`&&current()){
+    const result=await (native?native.read():readAndroidTaskPage<T>(android!,signal)).catch(()=>undefined);
     if(!current())throw new DOMException("Request cancelled","AbortError");
     if(result&&result.serverScope===server&&(result.source==="live-200"||result.source==="live-304"))return result.page;
   }
