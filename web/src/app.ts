@@ -344,16 +344,23 @@ async function documentVersionRead<T>(route:string,signal?:AbortSignal):Promise<
 
 // Only detached card opens; the mounted editor, live refresh and mutation
 // receipts retain their ordinary GETs and existing conflict handling.
-function taskDetailRead<T>(route:string,signal?:AbortSignal):Promise<T>{
-  const a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope,role=spaceView?.role;
+let detachedTaskDetailRequest=0;
+async function taskDetailRead<T>(route:string,signal?:AbortSignal):Promise<T>{
+  const request=++detachedTaskDetailRequest,a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope,role=spaceView?.role;
   if(!a||!server||role!=="reader"&&role!=="editor"||!taskDetailPageRoute(route)||!route.startsWith(`/api/spaces/${a.space}/tasks/`))return api<T>(route,undefined,"GET",signal);
   const bound=JSON.stringify([a.accountId,a.origin,a.epoch,server,role]);
-  return taskDetailCache.read<T>(bound,route,()=>{
+  const current=()=>{
     const now=spaceView&&mountedAuthority(spaceView);
-    return !signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
-  },exchange=>api<T>(route,undefined,"GET",signal,exchange));
+    return request===detachedTaskDetailRequest&&!signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
+  };
+  const taskId=Number(route.slice(route.lastIndexOf('/')+1)),native=(window as Window&{pharaTaskPageCache?:{readDetail?(id:number):Promise<{page:T;source:"live-200"|"live-304";serverScope:string;admittedRole:"reader"|"editor"}|undefined>}}).pharaTaskPageCache;
+  if(native?.readDetail&&Number.isSafeInteger(taskId)&&taskId>0&&current()){
+    const result=await native.readDetail(taskId).catch(()=>undefined);
+    if(!current())throw new DOMException("Request cancelled","AbortError");
+    if(result&&result.serverScope===server&&result.admittedRole===role&&(result.source==="live-200"||result.source==="live-304"))return result.page;
+  }
+  return taskDetailCache.read<T>(bound,route,current,exchange=>api<T>(route,undefined,"GET",signal,exchange));
 }
-
 const tasks = setupTaskView(api, (id): void => {
   workspace.open("documents", true);
   void library.follow(id);

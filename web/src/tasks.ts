@@ -236,7 +236,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (!links.canLeave() || inlineCreating || !boardFields.canLeave()) return;
     if (id === "links" && state.card && !tabs.hasOtherPane(id)) {
       if (!discussion.canLeave() || !canCloseEdit()) return;
-      state.card = undefined;
+      cancelDetailOpen(); state.card = undefined;
     }
     settingsOpen = false;
     extraLayout = id === "table" || id === "board" ? undefined : id;
@@ -281,6 +281,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const attachmentContent = document.querySelector<HTMLElement>("#task-attachment-content")!;
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
   let state: SpaceTasks | undefined;
+  let detailOpen:AbortController|undefined;
+  const cancelDetailOpen=()=>{detailOpen?.abort();detailOpen=undefined;};
   let taskRevision=0, warmReturnPending=false;
   let rankClient:RankClient|undefined,rankView:BoardRankView|undefined,rankKey="",rankRead=0;
   // Use only the complete standard active board. The actual component applies
@@ -861,7 +863,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const code = error instanceof Error ? error.message : "";
       if (code === "library-access") {
         scope.page = undefined;
-        scope.card = undefined;
+        cancelDetailOpen(); scope.card = undefined;
         scope.views = undefined;
         render();
       }
@@ -944,7 +946,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       page.tasks = [...scope.page.tasks, ...page.tasks];
       if (page.board && scope.page.board) page.board.cards = [...scope.page.board.cards, ...page.board.cards];
     }
-    if (!page.role) scope.card = undefined;
+    if (!page.role) { cancelDetailOpen(); scope.card = undefined; }
     codeInput.value = page.code;
     scope.completion = completion;
     scope.mine = mine;
@@ -1060,15 +1062,20 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   }
 
   async function openCard(scope: SpaceTasks, id: number, commentId?: number) {
+    cancelDetailOpen();const controller=new AbortController();detailOpen=controller;
+    const current=()=>state===scope&&detailOpen===controller&&!controller.signal.aborted;
     settingsOpen = false;
-    const card = await (scope.card?.id===id?api<Detail>(`${scope.route}/${id}`):readTaskDetail<Detail>(`${scope.route}/${id}`));
-    if (state !== scope) return;
-    const status = scope.page?.workflow?.statuses.find(status => status.id === card.statusId);
-    if (scope.page?.workflow && (!status || status.name !== card.status || status.completed !== card.completed)) {
-      await loadPage(scope);
-      if (state !== scope || !scope.page?.role) return;
-    }
-    installCard(scope,card,commentId);
+    try{
+      const card = await (scope.card?.id===id?api<Detail>(`${scope.route}/${id}`,undefined,"GET",controller.signal):readTaskDetail<Detail>(`${scope.route}/${id}`,controller.signal));
+      if (!current()) return;
+      const status = scope.page?.workflow?.statuses.find(status => status.id === card.statusId);
+      if (scope.page?.workflow && (!status || status.name !== card.status || status.completed !== card.completed)) {
+        await loadPage(scope);
+        if (!current() || !scope.page?.role) return;
+      }
+      installCard(scope,card,commentId);
+    }catch(error){if(current())throw error;}
+    finally{if(detailOpen===controller)detailOpen=undefined;}
   }
 
   function installCard(scope:SpaceTasks,card:Detail,commentId?:number){
@@ -1473,7 +1480,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   cardBack.addEventListener("click", () => {
     if (!state?.card || state.busy || !canCloseEdit()) return;
     const id = state.card.id;
-    state.card = undefined;
+    cancelDetailOpen(); state.card = undefined;
     render();
     const previous = list.querySelector<HTMLButtonElement>(`button[data-task-id="${id}"]`);
     if (previous?.getClientRects().length) previous.focus();
@@ -1501,7 +1508,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   });
   adminTab.addEventListener("click", () => {
     if (!state?.page?.canManage || state.busy || inlineCreating || !boardFields.canLeave() || !links.canLeave() || !canCloseEdit() || !discussion.canLeave() || !workflow.canLeave()) return;
-    if (!settingsOpen) { state.card = undefined; editing = false; }
+    if (!settingsOpen) { cancelDetailOpen(); state.card = undefined; editing = false; }
     settingsOpen = !settingsOpen;
     render();
   });
@@ -1575,7 +1582,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   // search, history/comments/attachments and any cached row immediately.
   function denyMountedCard(scope:SpaceTasks,card:Detail){
     if(state!==scope||scope.card!==card)return;
-    taskRevision++;scope.card=undefined;scope.documentResults=undefined;scope.pendingCard=undefined;
+    taskRevision++;cancelDetailOpen();scope.card=undefined;scope.documentResults=undefined;scope.pendingCard=undefined;
     if(scope.page){scope.page.tasks=scope.page.tasks.filter(item=>item.id!==card.id);if(scope.page.board)scope.page.board.cards=scope.page.board.cards.filter(item=>item.id!==card.id);}
     editing=false;edit.reset();editMentions.clear();editFields.render([]);editParent.configure(undefined,"task");documentSearch.reset();
     cardActions.open=false;historyPanel.open=false;timelineRevision++;render();message.textContent="Доступ к карточке изменился.";
@@ -1876,7 +1883,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     setSpace,
   };
   function setSpace(id?:string,authority?:WorkspaceAuthority){
-      if(state?.id===id&&(!state?.authority&&!authority||state?.authority&&authority&&sameWorkspaceAuthority(state.authority,authority)))return;taskRevision++;warmReturnPending=false;
+      if(state?.id===id&&(!state?.authority&&!authority||state?.authority&&authority&&sameWorkspaceAuthority(state.authority,authority)))return;taskRevision++;cancelDetailOpen();warmReturnPending=false;
       board.resetDrag();boardFields.close();if(inlineCreating)finishInline();
       extraLayout = undefined;
       createMentions.clear(); editMentions.clear();

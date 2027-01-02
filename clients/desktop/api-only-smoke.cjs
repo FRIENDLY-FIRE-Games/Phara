@@ -24,6 +24,8 @@ async function run(){
   const cacheSpace={id:7,name:'Synthetic cache space',role:'reader',canManage:false,emoji:''};
   const cachePage={code:'CACHE',locked:true,canManage:false,role:'reader',tasks:[{id:7,number:'CACHE-7',title:'Synthetic durable cache task',statusId:1,status:'Open',completed:false,version:1,assigneeId:null,assigneeEmail:null,assigneePerson:null,archived:false,kind:'task',parentId:null,assignedToMe:false,createdByMe:true,watching:false,watchingManually:false,overdue:false}],next:null,workflow:null,dateFields:[],textFields:[],numberFields:[],checkboxFields:[],listFields:[],employeeFields:[],employeeOptions:[],board:{fields:['number'],version:1,assignees:[],cards:[]}};
   const cacheRoute='/api/spaces/7/tasks?board=1',cacheTag='"phara-task-page-v1-'+createHash('sha256').update(['phara-task-page-v1','7','7','reader','/api/spaces/7/tasks','board=1',''].join('\0')).update(JSON.stringify(cachePage)).digest('hex')+'"';
+  const cacheDetail={...cachePage.tasks[0],description:'Synthetic detail description',documents:[],parent:null,children:[],blockers:[],dependents:[],notificationsMuted:false,dateValues:[],textValues:[],numberValues:[],checkboxValues:[],listValues:[],employeeValues:[],descriptionMentions:[],statuses:[{id:1,name:'Open',start:true,completed:false}],history:[{version:1,title:cachePage.tasks[0].title,statusId:1,status:'Open',author:'synthetic@example.test',authorPerson:null,createdAt:'2027-01-02T00:00:00Z',assigneeEmail:null}],assignees:[],attachments:[],attachmentMaxBytes:1048576};
+  const detailRoute='/api/spaces/7/tasks/7',detailTag='"phara-task-detail-v1-'+createHash('sha256').update(['phara-task-detail-v1','7','7','reader',detailRoute,'',''].join('\0')).update(JSON.stringify(cacheDetail)).digest('hex')+'"';
   async function fixture(name,token,accountId){
    let origin='',message;const email=name.toLowerCase()+'@fixture.example.test';const server=https.createServer({key:keyBytes,cert:certBytes},async(req,res)=>{
     const requestURL=new URL(req.url,origin),p=requestURL.pathname;const record={name,path:p,query:requestURL.search,method:req.method,origin:req.headers.origin??'',cookie:req.headers.cookie??''};records.push(record);
@@ -82,12 +84,13 @@ async function run(){
      if(p==='/api/auth/navigation'){json({visibleTabs:['overview','documents','tasks'],recentSpaces:[7]});return;}
      if(p==='/api/spaces'){json([cacheSpace]);return;}
      if(p==='/api/spaces/7'){json({...cacheSpace,timeZone:'UTC'});return;}
-     if(req.url===cacheRoute&&req.method==='GET'){
-      record.cacheTag=req.headers['if-none-match']??'';record.cacheOpt=req.headers['x-phara-task-page-cache']??'';
+     if((req.url===cacheRoute||req.url===detailRoute)&&req.method==='GET'){
+      const isDetail=req.url===detailRoute,expectedTag=isDetail?detailTag:cacheTag,expectedPage=isDetail?cacheDetail:cachePage;record.cacheDetail=isDetail;
+      record.cacheTag=req.headers['if-none-match']??'';record.cacheOpt=req.headers[isDetail?'x-phara-task-detail-cache':'x-phara-task-page-cache']??'';
       if(cacheDenied){res.writeHead(403,{'Cache-Control':'no-store'}).end('{}');return;}
       if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
-      if(record.cacheOpt==='1'){const headers={'Content-Type':'application/json','Cache-Control':'no-store',ETag:cacheTag};if(record.cacheTag===cacheTag){record.cacheResponse=304;res.writeHead(304,headers).end();return;}record.cacheResponse=200;res.writeHead(200,headers).end(JSON.stringify(cachePage)+'\n');return;}
-      json(cachePage);return;
+      if(record.cacheOpt==='1'){const headers={'Content-Type':'application/json','Cache-Control':'no-store',ETag:expectedTag};if(record.cacheTag===expectedTag){record.cacheResponse=304;res.writeHead(304,headers).end();return;}record.cacheResponse=200;res.writeHead(200,headers).end(JSON.stringify(expectedPage)+'\n');return;}
+      json(expectedPage);return;
      }
     }
     if(p==='/api/spaces'||p==='/api/teams'){json([]);return;}
@@ -145,7 +148,9 @@ async function run(){
    await selectCacheSpace(aid);
    const readCache=id=>evalGuest(id,'window.pharaTaskPageCache.read()');
    const initial=await waitFor(()=>readCache(aid),'initial authorized cache IPC');assert.deepEqual(initial.page,cachePage);assert.equal(initial.serverScope,scopeID);assert.equal(records.filter(r=>r.cacheResponse===200).length,1);
-   const dir=path.join(profile,'task-page-private-v1','task-page-representation-v1'),names=await fs.readdir(dir);assert.equal(names.length,1);const disk=await fs.readFile(path.join(dir,names[0]));for(const word of ['Synthetic durable cache task','CACHE-7','__Host-phara_session','A'.repeat(43),a])assert.equal(disk.includes(Buffer.from(word)),false);
+   const readDetail=id=>evalGuest(id,'window.pharaTaskPageCache.readDetail(7)');
+   const initialDetail=await waitFor(()=>readDetail(aid),'initial authorized task detail IPC');assert.deepEqual(initialDetail,{page:cacheDetail,source:'live-200',serverScope:scopeID,admittedRole:'reader'});
+   const dir=path.join(profile,'task-page-private-v1','task-page-representation-v1'),names=await fs.readdir(dir);assert.equal(names.length,2);for(const n of names){const disk=await fs.readFile(path.join(dir,n));for(const word of ['Synthetic durable cache task','Synthetic detail description','CACHE-7','__Host-phara_session','A'.repeat(43),a])assert.equal(disk.includes(Buffer.from(word)),false);}
    phase='packaged Messenger durable history';historyPhase=true;
    const historyPath='/messenger/?channel='+channelID,historyEndpoint='/api/messenger/v1/channels/'+channelID,historyDir=path.join(profile,'task-page-private-v1','messenger-history-v1');
    const selectHistory=async id=>{if(!await evalGuest(id,`location.pathname==='/messenger/'&&location.search.includes('channel='+${JSON.stringify(channelID)})`))await evalGuest(id,`location.assign(${JSON.stringify(historyPath)});true`);await waitFor(()=>evalGuest(id,`!!window.pharaMessengerHistoryCache&&document.querySelector('#messenger-channel-name')?.textContent==='Fixture channel'&&location.search.includes('channel='+${JSON.stringify(channelID)})`),'actual selected authorized Messenger channel');};
@@ -181,8 +186,9 @@ async function run(){
    historyDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerHistoryCache.read()'),undefined);assert.deepEqual(await fs.readdir(historyDir),[]);historyDenied=false;historyPhase=false;
    console.log('PASS ordinary packaged main+preload local encrypted Messenger history, actual restart delta-only, deletion, fresh receipt tokens and membership revocation purge');
    await selectCacheSpace(aid);const restart=await waitFor(()=>readCache(aid),'authorized cache IPC after actual process restart');assert.deepEqual(restart,{page:cachePage,source:'live-304',serverScope:scopeID});
-   assert.equal(records.filter(r=>r.cacheResponse===200).length,1);assert.ok(records.some(r=>r.cacheResponse===304&&r.cacheTag===cacheTag));
-   cacheDenied=true;assert.equal(await readCache(aid),undefined);assert.deepEqual(await fs.readdir(dir),[]);cacheDenied=false;cachePhase=false;
+   const restartedDetail=await waitFor(()=>readDetail(aid),'task detail IPC after actual process restart');assert.deepEqual(restartedDetail,{page:cacheDetail,source:'live-304',serverScope:scopeID,admittedRole:'reader'});
+   assert.equal(records.filter(r=>r.cacheResponse===200).length,2);assert.ok(records.some(r=>r.cacheResponse===304&&r.cacheTag===cacheTag));assert.ok(records.some(r=>r.cacheResponse===304&&r.cacheTag===detailTag));
+   cacheDenied=true;assert.equal(await readCache(aid),undefined);assert.equal(await readDetail(aid),undefined);assert.deepEqual(await fs.readdir(dir),[]);cacheDenied=false;cachePhase=false;
    console.log('PASS ordinary packaged main+preload authorized task cache, encrypted local file, process restart 304 without redownload, revoked representation purge');
   }
   phase='beta isolation';const bid=await add(b);await login(bid,'Beta');assert.ok(records.some(r=>r.name==='Beta'&&r.path==='/api/auth/session'&&r.cookie===`${cookieName}=${'B'.repeat(43)}`));assert.ok(!records.some(r=>(r.name==='Alpha'&&r.cookie.includes('B'.repeat(43)))||(r.name==='Beta'&&r.cookie.includes('A'.repeat(43)))));assert.equal(await evalGuest(bid,`fetch('/api/auth/session').then(r=>r.json()).then(j=>j.accountId)`),8);assert.equal(await evalGuest(aid,`fetch('/api/auth/session').then(r=>r.json()).then(j=>j.accountId)`),7);

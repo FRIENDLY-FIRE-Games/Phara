@@ -62,7 +62,7 @@ done
 [[ "$ready" == 1 ]]
 [[ $("${remote[@]}" -s -o /dev/null -w '%{http_code}' "$origin/api/messenger/session") == 401 ]]
 [[ $("${remote[@]}" -s -o /dev/null -w '%{http_code}' -b "__Host-phara_session=$token" "$origin/api/messenger/session") == 200 ]]
-export PHARA_MODE1_ORIGIN="$origin" PHARA_MODE1_ACCOUNT="$account" PHARA_MODE1_TOKEN="$token" PHARA_MODE1_SCOPE="$PHARA_PLATFORM_SCOPE" PHARA_MODE1_SPACE="$space" PHARA_MODE1_EXTRA="$extra" PHARA_MODE1_TEST_KEY=$(openssl rand -hex 32)
+export PHARA_MODE1_ORIGIN="$origin" PHARA_MODE1_ACCOUNT="$account" PHARA_MODE1_TOKEN="$token" PHARA_MODE1_SCOPE="$PHARA_PLATFORM_SCOPE" PHARA_MODE1_SPACE="$space" PHARA_MODE1_TASK="$task" PHARA_MODE1_EXTRA="$extra" PHARA_MODE1_TEST_KEY=$(openssl rand -hex 32)
 mkdir -m 700 "$extra/home" "$extra/broker";mkdir -p "$extra/home/.pki/nssdb"
 certutil -N -d "sql:$extra/home/.pki/nssdb" --empty-password
 certutil -A -d "sql:$extra/home/.pki/nssdb" -n phara-disposable-current-fixture -t 'C,,' -i "$extra/ca.pem"
