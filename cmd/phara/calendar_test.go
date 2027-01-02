@@ -104,6 +104,22 @@ func TestCalendarWrites(t *testing.T) {
 	}
 	key := func(number int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", number) }
 
+	const offline = "/api/calendar/offline"
+	var allowed struct {
+		AccountID      int64  `json:"accountId"`
+		ServerScope    string `json:"serverScope"`
+		OfflineSeconds int    `json:"offlineSeconds"`
+	}
+	answer := send(0, http.MethodGet, offline, "", "")
+	if err := json.Unmarshal(answer.Body.Bytes(), &allowed); err != nil || answer.Code != http.StatusOK || allowed.AccountID != 1 || allowed.ServerScope == "" || allowed.OfflineSeconds != 7*24*60*60 {
+		t.Fatalf("offline access: HTTP %d %s", answer.Code, answer.Body.String())
+	}
+	anonymous := httptest.NewRecorder()
+	mux.ServeHTTP(anonymous, httptest.NewRequestWithContext(ctx, http.MethodGet, origin+offline, nil))
+	if anonymous.Code != http.StatusUnauthorized {
+		t.Fatalf("offline access without a session: HTTP %d", anonymous.Code)
+	}
+
 	const categories = "/api/calendar/categories"
 	const home = `{"name":"Home","color":"#336699","common":false,"editors":[]}`
 	category := save(send(0, http.MethodPost, categories, key(1), home), http.StatusCreated)

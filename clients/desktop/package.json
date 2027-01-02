@@ -71,6 +71,7 @@
       "server-url.cjs",
       "ipc-security.cjs",
       "update-source.cjs",
+      "calendar-store.cjs",
       "task-page-cache-native.cjs",
       "task-page-cache-broker.cjs",
       "task-page-delta.cjs",

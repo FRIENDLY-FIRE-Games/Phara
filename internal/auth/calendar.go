@@ -35,6 +35,7 @@ func calendarCategoryRights(owner *int64, account browserSession, editor bool) c
 }
 
 func (s *Service) registerCalendar(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/calendar/offline", s.calendarOffline)
 	mux.HandleFunc("GET /api/calendar/range", s.listCalendarRange)
 	mux.HandleFunc("GET /api/calendar/categories", s.listCalendarCategories)
 	mux.HandleFunc("POST /api/calendar/categories", s.sameOrigin(s.createCalendarCategory))
@@ -47,6 +48,23 @@ func (s *Service) registerCalendar(mux *http.ServeMux) {
 	if !s.tasksDisabled {
 		s.registerCalendarTasks(mux)
 	}
+}
+
+// calendarOfflineSeconds limits how long an app may show its copy without reaching the server.
+const calendarOfflineSeconds = 7 * 24 * 60 * 60
+
+// calendarOffline names whose copy an app may keep. It is not a token and authorizes no request.
+func (s *Service) calendarOffline(w http.ResponseWriter, r *http.Request) {
+	account, ok := s.requireAccount(w, r)
+	if !ok {
+		return
+	}
+	var serverScope string
+	if err := s.db.QueryRow(r.Context(), `SELECT server_scope::text FROM phara_platform_config WHERE singleton`).Scan(&serverScope); err != nil {
+		internalError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, map[string]any{"accountId": account.ID, "serverScope": serverScope, "offlineSeconds": calendarOfflineSeconds})
 }
 
 // calendarSaved carries no content, so replaying a stored result discloses nothing.
