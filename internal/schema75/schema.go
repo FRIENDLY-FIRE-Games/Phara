@@ -19,7 +19,7 @@ const OwnerVersion = 75
 const MigrationPin = "608fe516facfc63c2099f8f5aea195532e58029a8a4d96f6f6dc7d73cdc138df"
 
 // CatalogPin comes from a reviewed isolated application. Empty never admits.
-const CatalogPin = ""
+const CatalogPin = "780d8f5dffd8eca600ed5e45ca3ee40b4ae26ed4d848b8cdc2d1aefff878c477"
 
 //go:embed sql/*.query sql/*.sql
 var queries embed.FS

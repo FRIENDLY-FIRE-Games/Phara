@@ -128,5 +128,6 @@ func FixedWorkspace(t *testing.T, ctx context.Context, admin *pgxpool.Pool, cfg 
 	t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02")
 	t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", "be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78")
 	t.Setenv("PHARA_WORKSPACE_M074_APPROVAL", "f99ed3ede4cff15890fb6576f29ca1abd47ea9ffb7f85c2e5620fc01e0fc3149")
+	t.Setenv("PHARA_WORKSPACE_M075_APPROVAL", "608fe516facfc63c2099f8f5aea195532e58029a8a4d96f6f6dc7d73cdc138df")
 	return db, cleanup
 }

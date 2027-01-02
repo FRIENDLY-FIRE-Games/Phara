@@ -1333,7 +1333,7 @@ M075_VOICE_ACL=m075_source(M074_VOICE_ACL)
 M075_BOARD_ACL=m075_source(M074_BOARD_ACL)
 M075_TABLES=('phara_calendar_categories','phara_calendar_editors','phara_calendar_items','phara_calendar_skips','phara_calendar_blocks','phara_calendar_priorities','phara_calendar_operations')
 # Mirrors schema75.CatalogPin. Empty never admits.
-M075_CALENDAR_PIN=''
+M075_CALENDAR_PIN='780d8f5dffd8eca600ed5e45ca3ee40b4ae26ed4d848b8cdc2d1aefff878c477'
 M075_CALENDAR_CATALOG=r"""WITH rel AS (
     SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='public' AND starts_with(c.relname,'phara_calendar_')
