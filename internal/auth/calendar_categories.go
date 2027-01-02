@@ -103,5 +103,5 @@ func (s *Service) listCalendarCategories(w http.ResponseWriter, r *http.Request)
 		calendarError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, map[string]any{"categories": result, "canCreateCommon": account.Admin})
+	respondCalendar(w, r, account.ID, map[string]any{"categories": result, "canCreateCommon": account.Admin})
 }

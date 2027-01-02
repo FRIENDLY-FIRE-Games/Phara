@@ -35,6 +35,7 @@ func calendarCategoryRights(owner *int64, account browserSession, editor bool) c
 }
 
 func (s *Service) registerCalendar(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/calendar/range", s.listCalendarRange)
 	mux.HandleFunc("GET /api/calendar/categories", s.listCalendarCategories)
 	mux.HandleFunc("POST /api/calendar/categories", s.sameOrigin(s.createCalendarCategory))
 	mux.HandleFunc("PUT /api/calendar/categories/{category}", s.sameOrigin(s.editCalendarCategory))
