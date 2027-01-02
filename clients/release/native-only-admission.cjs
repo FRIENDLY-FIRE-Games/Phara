@@ -23,6 +23,9 @@ const COMPATIBILITY_PINS=Object.freeze({windows:Object.freeze({
 // jobs on the exact PR head. A successful merge alone does not establish those
 // jobs. Never move an owner tag or substitute a different head for a missing
 // check; wait for every actual required check before merging and tagging.
+// The discussion-wave successor registers a new actual backend and both
+// independent package/compatibility receipts; the prior bundled release is
+// retained as historical fixture evidence, not a current-server grant.
 const HEX=/^[a-f0-9]{64}$/,REQUIRED=["checks","windows-installer","android-apk","dependencies","containerd-image-identity","workspace-restore-acl","rehearsal","voice (direct-audio)","voice (relay-audio)","voice (eight-peer-av)","test-catalog"];
 function need(v,m){if(!v)throw Error(`Native-only admission refused: ${m}`);}
 function protectedMerge(i,io){const prs=io.prs(i.source).filter(p=>p.merged_at&&p.merge_commit_sha===i.source&&p.base?.ref==="main"&&sameRepo(p.base.repo)&&sameRepo(p.head?.repo));need(prs.length===1,"exact protected merged PR absent");const p=prs[0],parents=io.parents(i.source);need(SHA.test(p.head.sha)&&parents.length===2&&parents[1]===p.head.sha,"main merge ancestry differs");const checks=io.checks(p.head.sha);need(Array.isArray(checks)&&REQUIRED.every(n=>{const hits=checks.filter(c=>c.name===n&&c.head_sha===p.head.sha&&c.app?.slug==="github-actions");return hits.length===1&&hits[0].status==="completed"&&hits[0].conclusion==="success";}),"required protected checks incomplete");return p.number;}

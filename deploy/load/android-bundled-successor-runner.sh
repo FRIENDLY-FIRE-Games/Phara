@@ -40,6 +40,7 @@ trap 'rc=$?; if [[ "$rc" != 0 ]];then cleanup || true;fi' EXIT
 [[ "${PHARA_MODE1_ORIGIN:?}" == https://localhost:19443 && "${PHARA_MODE1_ACCOUNT:?}" =~ ^[1-9][0-9]*$ && "${PHARA_MODE1_TOKEN:?}" =~ ^[A-Za-z0-9_-]{43}$ && "${PHARA_MODE1_SPACE:?}" =~ ^[1-9][0-9]*$ && "${PHARA_MODE1_SCOPE:?}" =~ ^[0-9a-f-]{36}$ && "${PHARA_MODE1_CHANNEL:?}" =~ ^[0-9a-f-]{36}$ ]]
 [[ "${PHARA_MODE1_FOLDER:?}" =~ ^[1-9][0-9]*$ && "${PHARA_MODE1_DOCUMENT:?}" =~ ^[1-9][0-9]*$ ]]
 version=${PHARA_MODE1_VERSION:-1};[[ "$version" =~ ^[1-9][0-9]*$ ]]
+[[ "${PHARA_MODE1_DISCUSSION_ROOT:?}" =~ ^[0-9a-f-]{36}$ && "${PHARA_MODE1_DISCUSSION_OTHER:?}" =~ ^[0-9a-f-]{36}$ && "$PHARA_MODE1_DISCUSSION_ROOT" != "$PHARA_MODE1_DISCUSSION_OTHER" ]]
 if [[ "$phase" == initial ]];then
   [[ ! -e "$work" && ! -L "$work" && -s "$extra/ca.pem" ]]
   mkdir -m 700 "$work";mkdir -m 700 "$work/avd"
@@ -100,9 +101,10 @@ run_phase(){
  if [[ "$p" == editor-* ]];then actor=${PHARA_MODE1_EDITOR_ACCOUNT:?};token=${PHARA_MODE1_EDITOR_TOKEN:?};[[ "$actor" =~ ^[1-9][0-9]*$ && "$token" =~ ^[A-Za-z0-9_-]{43}$ ]];fi
  # Real separate application process on the same installed APK/profile.
  adb -s "$serial" shell am force-stop games.friendlyfire.phara
- timeout 210 adb -s "$serial" shell am instrument -w -r -e phase "$p" -e token "$token" -e scope "$PHARA_MODE1_SCOPE" -e channel "$PHARA_MODE1_CHANNEL" -e account "$actor" -e space "$PHARA_MODE1_SPACE" -e folder "$PHARA_MODE1_FOLDER" -e document "$PHARA_MODE1_DOCUMENT" -e version "$version" games.friendlyfire.phara.test/games.friendlyfire.phara.AndroidActualBackendProbe | tee "$work/$p.log"
+ timeout 210 adb -s "$serial" shell am instrument -w -r -e phase "$p" -e token "$token" -e scope "$PHARA_MODE1_SCOPE" -e channel "$PHARA_MODE1_CHANNEL" -e account "$actor" -e space "$PHARA_MODE1_SPACE" -e folder "$PHARA_MODE1_FOLDER" -e document "$PHARA_MODE1_DOCUMENT" -e version "$version" -e discussionRoot "$PHARA_MODE1_DISCUSSION_ROOT" -e discussionOther "$PHARA_MODE1_DISCUSSION_OTHER" games.friendlyfire.phara.test/games.friendlyfire.phara.AndroidActualBackendProbe | tee "$work/$p.log"
  grep -F "PASS actual installed Android bundled selected renderer backend phase=$p" "$work/$p.log"
  grep -Fx 'INSTRUMENTATION_CODE: -1' "$work/$p.log"
+ if [[ "$p" == messenger-* ]];then grep -F "PASS actual installed Android discussion filters phase=$p" "$work/$p.log";fi
  adb -s "$serial" shell am force-stop games.friendlyfire.phara
 }
 case "$phase" in

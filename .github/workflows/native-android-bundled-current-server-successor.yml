@@ -1,7 +1,7 @@
 name: Dev check - exact grouped successor and actual installed Android bundled cache
 on:
   push:
-    branches: [dev-check/native-android-bundled-current-server-successor]
+    branches: [dev-check/native-android-bundled-discussion-a4313]
 permissions:
   contents: read
   actions: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   android-bundled-current-server:
-    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-android-bundled-current-server-successor'
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-android-bundled-discussion-a4313'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     env:
@@ -18,6 +18,7 @@ jobs:
       PHARA_ANDROID_TASK_CACHE: '1'
       PHARA_MODE1_CURRENT_FIXTURE: '1'
       PHARA_MODE1_EXPECT_DELTA: '1'
+      PHARA_MODE1_EXPECT_DISCUSSIONS: '1'
       PHARA_BUILD_NUMBER: '1'
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -37,8 +38,8 @@ jobs:
           # The shared reviewed static successor pin is deliberately null until
           # actual official build/activation is independently verified. No
           # workflow inputs, fallback old 9f02, or green build imply deployment.
-          source=$(node -e 'const p=require("./clients/release/native-bundled-server-successor.cjs").requireServer();process.stdout.write(p.source)')
-          tree=$(node -e 'const p=require("./clients/release/native-bundled-server-successor.cjs").requireServer();process.stdout.write(p.tree)')
+          source=$(node -e 'const p=require("./clients/release/native-bundled-discussion-successor.cjs").requireServer();process.stdout.write(p.source)')
+          tree=$(node -e 'const p=require("./clients/release/native-bundled-discussion-successor.cjs").requireServer();process.stdout.write(p.tree)')
           [[ "$source" =~ ^[a-f0-9]{64}$ && "$tree" =~ ^[a-f0-9]{64}$ ]]
           test "$source" != 9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c
           git merge-base --is-ancestor "$source" "$GITHUB_SHA"
@@ -73,7 +74,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
           npm --prefix web ci --ignore-scripts --no-audit --no-fund
           npm --prefix web run build
-          node --test web/android-task-page-cache.test.mjs web/android-library-page-cache.test.mjs web/android-messenger-history-cache.test.mjs web/android-messenger-member-list-cache.test.mjs web/android-personal-page-cache.test.mjs
+          node --test web/android-task-page-cache.test.mjs web/android-library-page-cache.test.mjs web/android-messenger-history-cache.test.mjs web/android-messenger-member-list-cache.test.mjs web/android-personal-page-cache.test.mjs web/messenger-discussion-page-cache.test.mjs
           node web/stage-native-ui.mjs android
           export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
           export PHARA_RELEASE_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -outform DER | base64 -w0)"
@@ -115,10 +116,13 @@ jobs:
         run: |
           set -euo pipefail
           log=$(mktemp);trap 'rm -f -- "$log"' EXIT
-          bash deploy/load/native-bundled-current-server-successor.sh android | tee "$log"
+          bash deploy/load/native-bundled-current-server-android-discussion.sh android | tee "$log"
           for phase in initial restart changed revoked; do
             grep -F "PASS Android actual successor phase=$phase" "$log"
           done
           for phase in workspace-initial workspace-restart workspace-changed workspace-revoked messenger-initial messenger-restart messenger-changed messenger-revoked editor-initial editor-restart; do
             grep -F "PASS actual installed Android bundled selected renderer backend phase=$phase" "$log"
+          done
+          for phase in messenger-initial messenger-restart messenger-changed messenger-revoked; do
+            grep -F "PASS actual installed Android discussion filters phase=$phase" "$log"
           done
