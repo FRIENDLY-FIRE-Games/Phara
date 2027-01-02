@@ -4,7 +4,7 @@ import {readAndroidLibraryPage} from "./src/android-library-page-cache.ts";
 const scope="11111111-1111-4111-8111-111111111111";
 function port(){return {onmessage:null,sent:[],postMessage(message){this.sent.push(JSON.parse(message));},respond(value){this.onmessage?.({data:JSON.stringify(value)});}};}
 test("closed read lanes carry only random correlation ID, no account, route, or body",async()=>{
- for(const [action,route,page] of [["read","/api/spaces/7/library?folder=2",{folder:{id:2}}],["readTree","/api/spaces/7/library/tree?kind=root",{nodes:[]}],["readEditable","/api/spaces/7/documents/3",{id:3}]]){
+ for(const [action,route,page] of [["read","/api/spaces/7/library?folder=2",{folder:{id:2}}],["readTree","/api/spaces/7/library/tree?kind=root",{nodes:[]}],["readEditable","/api/spaces/7/documents/3",{id:3}],["readBoard","/api/spaces/7/board/cache-snapshot",{snapshot:{},labels:{},lines:{}}]]){
   const p=port(), promise=readAndroidLibraryPage(p,action),req=p.sent[0];assert.deepEqual(Object.keys(req).sort(),["action","id"]);assert.equal(req.action,action);
   p.respond({id:"old",action:"libraryPageResult",page:{private:"wrong"},route,reused:true,serverScope:scope});
   p.respond({id:req.id,action:"libraryPageResult",page,route,reused:true,serverScope:scope});assert.deepEqual(await promise,{page,route,source:"live-304",serverScope:scope});assert.equal(p.onmessage,null);

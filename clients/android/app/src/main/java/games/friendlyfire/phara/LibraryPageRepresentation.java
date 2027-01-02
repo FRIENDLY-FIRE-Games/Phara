@@ -16,8 +16,8 @@ final class LibraryPageRepresentation {
     private static final byte[] MAGIC={'P','L','A','1'};
     static boolean uuid(String value){return ServerAddress.validId(value)&&!"00000000-0000-0000-0000-000000000000".equals(value);}
     static boolean positive(long n){return n>0&&n<=MAX_SAFE;}
-    static boolean tag(String value){return value!=null&&value.matches("\"phara-(folder-page|tree-page|document-page|editable-document-page|document-version)-v1-[a-f0-9]{64}\"");}
-    enum Lane { SELECTION,TREE,EDITABLE }
+    static boolean tag(String value){return value!=null&&value.matches("\"phara-(folder-page|tree-page|document-page|editable-document-page|document-version|board-page)-v1-[a-f0-9]{64}\"");}
+    enum Lane { SELECTION,TREE,EDITABLE,BOARD }
     static final class Selection {
         final String path,query,header,namespace,kind;final long id;
         Selection(String path,String query,String header,String namespace,String kind,long id){this.path=path;this.query=query;this.header=header;this.namespace=namespace;this.kind=kind;this.id=id;}
@@ -34,6 +34,7 @@ final class LibraryPageRepresentation {
         if(!tab.equals(p.get("nativeInstance"))||decimal(p.get("space"))!=space)throw new IllegalArgumentException("cache-selector");
         long doc=p.containsKey("document")?decimal(p.get("document")):0,folder=p.containsKey("folder")?decimal(p.get("folder")):0,version=p.containsKey("version")?decimal(p.get("version")):0;
         if(doc>0&&folder>0||version>0&&doc==0)throw new IllegalArgumentException("cache-selector");String base="/api/spaces/"+space;
+        if(lane==Lane.BOARD){if(doc!=0||folder!=0||version!=0||p.size()!=2)throw new IllegalArgumentException("cache-selector");return new Selection(base+"/board/cache-snapshot","","X-Phara-Board-Page-Cache","phara-board-page-v1","board",space);}
         if(lane==Lane.TREE)return new Selection(base+"/library/tree","kind=root","X-Phara-Tree-Page-Cache","phara-tree-page-v1","tree",0);
         if(lane==Lane.EDITABLE){if(doc==0||version!=0)throw new IllegalArgumentException("cache-selector");return new Selection(base+"/documents/"+doc,"","X-Phara-Editable-Document-Page-Cache","phara-editable-document-page-v1","editable",doc);}
         if(doc==0)return new Selection(base+"/library",folder==0?"":"folder="+folder,"X-Phara-Folder-Page-Cache","phara-folder-page-v1","folder",folder);

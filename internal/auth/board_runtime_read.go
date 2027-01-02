@@ -41,6 +41,7 @@ func (s *Service) registerVisualBoardRead(mux *http.ServeMux) {
 	// Only current read projections; no lazy create or generic writes, no
 	// collaboration/reference mutation, team templates or policy management.
 	mux.HandleFunc("GET /api/spaces/{space}/board/snapshot", s.boardSnapshotHandler(true))
+	mux.HandleFunc("GET /api/spaces/{space}/board/cache-snapshot", s.boardCacheHandler())
 	mux.HandleFunc("GET /api/spaces/{space}/board/presentation", s.boardPresentationHandler(true))
 	mux.HandleFunc("GET /api/spaces/{space}/board/history", s.boardHistoryHandler(true))
 }
