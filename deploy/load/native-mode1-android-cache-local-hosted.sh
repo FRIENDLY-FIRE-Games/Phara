@@ -77,6 +77,8 @@ adb -s "$serial" logcat -d -s PharaCacheFixture:I | tee "$work/cache.log"
 grep -F 'PASS actual host-only Strict Secure HttpOnly provider cookie proof and cross-profile/lax/non-HttpOnly/domain/wrong-port route denial (no cookie values)' "$work/cache.log"
 grep -F 'PASS actual AndroidKeyStore nonexportable AES-GCM, distinct nonce, opaque private noBackup record and profile/port/account/space scope' "$work/cache.log"
 grep -F 'PASS actual process restart encrypted records, tamper and cross-profile ciphertext denied, stale write and exact namespace key/file removal' "$work/cache.log"
+grep -F 'PASS Messenger durable broker synthetic prepare with real AndroidKeyStore and no persisted receipt token' "$work/cache.log"
+grep -F 'PASS Messenger durable broker synthetic restart with real AndroidKeyStore and no persisted receipt token' "$work/cache.log"
 echo 'ANDROID_CACHE_LOCAL_ONLY no remote authentication, no TLS trust change, no live 304, no microphone, no selected renderer/backend proof'
 '''
 Path(sys.argv[1]).write_text(source)

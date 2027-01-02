@@ -111,6 +111,7 @@ public final class MainActivity extends Activity {
     private PendingSave pendingSave; private boolean saveWriting;
     private final ExecutorService taskPageExecutor=(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)?Executors.newSingleThreadExecutor():null;
     private PendingTaskPage pendingTaskPage;
+    private PendingMessengerHistory pendingMessengerHistory;
     private volatile boolean taskPageCacheFailed;
 
     /** Only an already validated visible native tab may request this one fixed representation. */
@@ -176,15 +177,79 @@ public final class MainActivity extends Activity {
             finally{if(pendingTaskPage==this)pendingTaskPage=null;if(result!=null)java.util.Arrays.fill(result.body,(byte)0);}
         }
     }
+    /** Only an already validated visible native tab may request this one fixed selected Messenger history. */
+    private final class PendingMessengerHistory implements MessengerHistoryBroker.Host {
+        final LiveTab item;
+        final CookieManager manager;
+        final MessengerHistoryBroker.Binding initial;
+        final String initialCookie;
+        final JavaScriptReplyProxy reply; final String requestId;
+        volatile boolean cancelled;
+        PendingMessengerHistory(LiveTab item,JavaScriptReplyProxy reply,String requestId) throws Exception {
+            this.item=item;this.reply=reply;this.requestId=requestId;
+            manager=WebViewCompat.getProfile(item.view).getCookieManager();
+            initial=captureUI();
+            initialCookie=currentCookieUI();
+            if(initialCookie==null)throw new SecurityException("cache-cookie");
+        }
+        private MessengerHistoryBroker.Binding captureUI() {
+            if(Looper.myLooper()!=Looper.getMainLooper()||cancelled||disposed||bundleFailed||bundledUI==null||badgePaused||preparing||installGuard||
+               !item.alive||item.failed||visible!=item||!item.signedIn||!item.knownContext||item.badgeAccountId<=0||
+               live.get(item.tab.id)!=item||registry.server(registry.active)!=item.server||item.server.tab(item.tab.id)!=item.tab||
+               !item.tab.id.equals(item.server.activeTab)||!validated.contains(item.server.id)||!multiProfile||
+               !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)||!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)||NativeRegistry.LEGACY.equals(item.server.profile)||
+               !item.tab.messenger||item.tab.launcher||item.tab.console)throw new SecurityException("cache-frame");
+            Profile current=WebViewCompat.getProfile(item.view);
+            if(!item.server.profile.equals(current.getName())||current.getCookieManager()!=manager||manager!=item.cookies)
+                throw new SecurityException("cache-profile");
+            String url=item.view.getUrl();
+            if(MessengerHistoryCrypto.channel(item.server.origin,item.tab.id,url)==null)
+                throw new SecurityException("cache-route");
+            return new MessengerHistoryBroker.Binding(item.server.origin,item.server.profile,item.tab.id,url,item.badgeAccountId,
+                item.generation,manager);
+        }
+        private String currentCookieUI(){
+            if(!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))return null;
+            if(WebViewCompat.getProfile(item.view).getCookieManager()!=manager||manager!=item.cookies)return null;
+            String root=item.server.origin+"/";
+            return TaskPageCookieProof.current(item.server.origin,manager.getCookie(root),CookieManagerCompat.getCookieInfo(manager,root));
+        }
+        private <T> T ui(java.util.concurrent.Callable<T> action) throws Exception {
+            if(Looper.myLooper()==Looper.getMainLooper())return action.call();
+            java.util.concurrent.FutureTask<T> call=new java.util.concurrent.FutureTask<>(action);
+            if(cancelled||!handler.post(call))throw new SecurityException("cache-cancelled");
+            try{return call.get(2,java.util.concurrent.TimeUnit.SECONDS);}
+            finally{call.cancel(false);}
+        }
+        @Override public MessengerHistoryBroker.Binding capture() throws Exception {
+            return ui(()->{if(pendingMessengerHistory!=this)throw new SecurityException("cache-stale");return captureUI();});
+        }
+        @Override public String cookie(MessengerHistoryBroker.Binding binding) throws Exception {
+            return ui(()->{if(pendingMessengerHistory!=this||!binding.same(captureUI()))throw new SecurityException("cache-stale");
+                String cookie=currentCookieUI();
+                if(!initialCookie.equals(cookie))throw new SecurityException("cache-cookie");return cookie;});
+        }
+        void finish(MessengerHistoryBroker.Result result) {
+            try {
+                if(pendingMessengerHistory!=this||!initial.same(captureUI())||!initialCookie.equals(cookie(initial)))return;
+                JSONObject message=newMessage("messengerHistoryResult").put("id",requestId);
+                if(result!=null)message.put("page",result.page).put("source",result.source).put("serverScope",result.serverScope).put("accountId",result.accountId).put("channelId",result.channelId);
+                else message.put("page",JSONObject.NULL);
+                reply.postMessage(message.toString());
+            }catch(Exception denied){/* fail closed */}
+            finally{if(pendingMessengerHistory==this)pendingMessengerHistory=null;}
+        }
+    }
     private void cancelTaskPage(LiveTab item){
         if(pendingTaskPage!=null&&(item==null||pendingTaskPage.item==item))pendingTaskPage.cancelled=true;
+        if(pendingMessengerHistory!=null&&(item==null||pendingMessengerHistory.item==item))pendingMessengerHistory.cancelled=true;
     }
     private void invalidateTaskPageCache(){
         cancelTaskPage(null);if(taskPageExecutor==null)return;
-        try{taskPageExecutor.execute(()->{try{if(!new AndroidTaskPageStore(getApplicationContext()).invalidateAll())taskPageCacheFailed=true;}catch(Exception denied){taskPageCacheFailed=true;}});}catch(Exception denied){taskPageCacheFailed=true;}
+        try{taskPageExecutor.execute(()->{boolean tasks=false,history=false;try{tasks=new AndroidTaskPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{history=new AndroidMessengerHistoryStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}if(!tasks||!history)taskPageCacheFailed=true;});}catch(Exception denied){taskPageCacheFailed=true;}
     }
     private void handleTaskPage(LiveTab item,String data,JavaScriptReplyProxy reply){
-        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null)return;
+        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null)return;
         try{
             JSONObject request=new JSONObject(data);String id=request.optString("id");
             if(request.length()!=2||!"read".equals(request.optString("action"))||!TaskPageRepresentation.uuid(id))return;
@@ -198,6 +263,20 @@ public final class MainActivity extends Activity {
                 if(!handler.post(()->pending.finish(completed))&&completed!=null)java.util.Arrays.fill(completed.body,(byte)0);
             });
         }catch(Exception denied){if(pendingTaskPage!=null&&pendingTaskPage.item==item)pendingTaskPage=null;}
+    }
+
+    private void handleMessengerHistory(LiveTab item,String data,JavaScriptReplyProxy reply){
+        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null)return;
+        try{
+            JSONObject request=new JSONObject(data);String id=request.optString("id");
+            if(request.length()!=2||!"read".equals(request.optString("action"))||!TaskPageRepresentation.uuid(id))return;
+            PendingMessengerHistory pending=new PendingMessengerHistory(item,reply,id);pendingMessengerHistory=pending;
+            taskPageExecutor.execute(()->{
+                MessengerHistoryBroker.Result result=null;
+                try{if(!pending.cancelled&&!taskPageCacheFailed)result=new MessengerHistoryBroker(pending,new MessengerHistoryHttpsTransport(),new AndroidMessengerHistoryStore(getApplicationContext())).read();}catch(Exception denied){}
+                MessengerHistoryBroker.Result completed=result;handler.post(()->pending.finish(completed));
+            });
+        }catch(Exception denied){if(pendingMessengerHistory!=null&&pendingMessengerHistory.item==item)pendingMessengerHistory=null;}
     }
 
     private final class LiveTab {
@@ -630,6 +709,9 @@ public final class MainActivity extends Activity {
                 });
                 if((BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)&&bundledUI!=null&&!legacy&&multiProfile&&WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))WebViewCompat.addWebMessageListener(view,"pharaTaskPageAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleTaskPage(item,message.getData(),reply);
+                });
+                if((BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)&&bundledUI!=null&&!legacy&&multiProfile&&WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))WebViewCompat.addWebMessageListener(view,"pharaMessengerHistoryAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
+                    if(validFrame(item,sender,origin,main))handleMessengerHistory(item,message.getData(),reply);
                 });
                 WebViewCompat.addWebMessageListener(view,"pharaShellAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleShell(item,message.getData(),reply);

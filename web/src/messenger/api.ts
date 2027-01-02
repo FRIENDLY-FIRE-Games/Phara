@@ -1,3 +1,4 @@
+import {androidHistoryPort,readAndroidHistory} from "./android-history-cache.js";
 import {sameChannelAuthority,validChannelAuthority,type Channel,type Person,type Preferences,type Session} from "./model.js";
 import {historyPage,sequence,UUID,type HistoryPage} from "./message-model.js";
 import {ATTACHMENT_CAPABILITY,IMAGE_CAPABILITY,MAX_ATTACHMENT_BYTES} from "./attachment-model.js";
@@ -42,12 +43,13 @@ export class MessengerAPI {
     const parse=(raw:string)=>{const page=historyPage(JSON.parse(raw),flight.channel.id);if(page.messages.some(m=>m.threadRootId||before!==undefined&&m.messageSeq>=before))throw Error("invalid-history-page");return page;};
     try{
       this.historyFlights.add(flight);
-      // The packaged native bridge owns channel/identity/membership selection.
-      // No renderer-controlled route, cursor or body is passed to the broker.
+      // Native bridge chooses exact selected channel and current host identity.
+      // No guest-supplied route, cursor or body; both hosts share this result fence.
       if(before===undefined&&typeof window!=="undefined"){
         const native=(window as Window&{pharaMessengerHistoryCache?:{read:()=>Promise<unknown>}}).pharaMessengerHistoryCache;
-        if(native&&typeof native.read==="function"){
-          let result:unknown;try{result=await native.read();}catch{/* ordinary authorized route remains available */}
+        const android=androidHistoryPort();
+        if(native&&typeof native.read==="function"||android){
+          let result:unknown;try{result=await (native&&typeof native.read==="function"?native.read():readAndroidHistory(android!,signal));}catch{/* ordinary authorized route remains available */}
           current();
           if(result&&typeof result==="object"){
             const v=result as {accountId?:unknown;serverScope?:unknown;channelId?:unknown;source?:unknown;page?:unknown};

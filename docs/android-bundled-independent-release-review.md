@@ -57,3 +57,34 @@ Android durable Messenger activation is possible on 9f02. Native document
 and folder pages also require distinct exact DTO/tag scoped brokers, not an
 unsafe generic HTTP cache. Separate currently supported user-selected mode0
 web memory cache remains unaffected.
+
+
+## Android Messenger native candidate (grouped successor)
+
+The candidate now implements that independent encrypted native history
+namespace, not merely a plan. The same explicit bundled build capability
+enables only the fixed task and selected Messenger readers, with no mode0
+listener. Scope: exact nativeInstance/channel main-frame route, profile
+CookieManager identity and metadata, server scope/account/session grant,
+membership proof in AEAD AAD, dedicated nonexportable AES key and bounded
+AtomicFile records (8, max2MiB each). The broker consumes at most four
+100-event pages, otherwise fetches a live 50-row initial snapshot. It
+projects explicit message/body/attachment fields, never persists receipt
+tokens/summaries, validates current compact receipt statuses for all returned
+rows, refreshes the session again, and returns only a fresh confirmed typed
+projection. The renderer rechecks current account/server/channel authority
+and validates the DTO. Old backend 404, malformed responses, unsupported
+route, timeouts, missing provider and cache denial all fall back to ordinary
+live history. Logout/profile deletion cancel and purge both dedicated
+namespaces. Mode0 and ordinary WebView remain unchanged.
+
+Local verification: native broker/store/transport compile against available
+SDK33 stubs; JDK actual AES-GCM file reopen, membership/account/port mismatch,
+tamper and strict route synthetic proof; five task+history renderer
+correlation/timeout/abort tests; strict TypeScript adapter. The hosted
+signed SDK36 fixture adds two distinct real process phases exercising
+actual AndroidKeyStore and noBackup encrypted files with synthetic
+session/access/snapshot/delta/receipt responses, stale generation and
+membership/access revocation. Its source compiles but the fixture was
+not run; no physical provider or actual selected-renderer backend proof
+is transferred from another package. Both release pins remain null.
