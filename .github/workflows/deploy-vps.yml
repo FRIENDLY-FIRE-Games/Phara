@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       same_schema_release:
-        description: Explicit ordinary 74/13 release only; live managed Presence/Voice and both ledgers must match before stop
+        description: Explicit ordinary 75/13 release only; live managed Presence/Voice and both ledgers must match before stop
         type: boolean
         required: false
         default: false
@@ -120,7 +120,7 @@ jobs:
   deploy:
     needs: build
     # The reviewed four canonical controller files now exactly match the
-    # post-maintenance 74/13 promotion. Ordinary deployment can be explicitly
+    # post-maintenance 75/13 promotion. Ordinary deployment can be explicitly
     # requested on protected main, never from a push, variable alone, or
     # unattended workflow_dispatch. The existing remote same-schema predicates,
     # artifact receipt, lock, presence/voice topology and pre-stop checks remain.
@@ -136,12 +136,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify exact post-maintenance 74/13 controller sources before SSH
+      - name: Verify exact post-maintenance 75/13 controller sources before SSH
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -B -I deploy/test-controller-alignment-74-13.py
+          python3 -B -I deploy/test-controller-alignment-75-13.py
       - name: Verify the exact deployment artifact on a fresh runner
         shell: bash
         env:

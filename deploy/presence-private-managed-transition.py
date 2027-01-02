@@ -12,8 +12,8 @@ import json
 import re
 import uuid
 
-# Exact promoted 74/13 only; 72/11 is numbered maintenance, not continuation.
-SCHEMA={"workspace":74,"messenger":13}
+# Exact promoted 75/13 only; 74/13 is numbered maintenance, not continuation.
+SCHEMA={"workspace":75,"messenger":13}
 NETWORK="phara_presence-control"
 VOICE_NETWORK="phara_voice-regular-control"
 VOICE_MOUNT=["bind","","/etc/phara/voice-regular-direct/runtime","/run/phara-voice-regular-direct/runtime",False]

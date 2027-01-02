@@ -8,7 +8,7 @@ python3 -B "$repo/deploy/test-voice-regular-managed-contract.py"
 python3 -B "$repo/deploy/test-voice-regular-managed-executor.py"
 python3 -B "$repo/deploy/test-voice-regular-ddns-runtime.py"
 python3 -B "$repo/deploy/test-release-schema-gate.py"
-python3 -B "$repo/deploy/test-controller-alignment-74-13.py"
+python3 -B "$repo/deploy/test-controller-alignment-75-13.py"
 python3 -B "$repo/deploy/test-release-schema-transition-review.py"
 python3 -B "$repo/deploy/test-schema-maintenance-source.py"
 python3 -B "$repo/deploy/test-schema-maintenance-runner.py"
@@ -96,7 +96,7 @@ case $1 in
  up) if [[ "$*" == *'--force-recreate caddy'* ]]; then if [[ $mode == messenger ]]; then echo "$MOCK_ROOT/deploy/Caddyfile.messenger" > "$MOCK_MOUNT";else echo "$MOCK_ROOT/deploy/Caddyfile" > "$MOCK_MOUNT";fi;fi;;
  exec)
    case ${5:-} in
-     postgres|workspace-postgres) db=phara; role=phara; table=phara_schema_migrations; version=74; ledger=${MOCK_WORKSPACE_LEDGER:-exact};;
+     postgres|workspace-postgres) db=phara; role=phara; table=phara_schema_migrations; version=75; ledger=${MOCK_WORKSPACE_LEDGER:-exact};;
      messenger-postgres) db=messenger; role=phara_messenger_bootstrap; table=messenger_schema_migrations; version=13; ledger=${MOCK_MESSENGER_LEDGER:-exact};;
      *) exit 1;;
    esac
@@ -215,7 +215,7 @@ if MOCK_BACKUP_IMAGE_DRIFT=1 bash bad-backup-image/deploy/vps.sh "$root/bad-back
 for ledger in old partial future missing unreadable extra; do
   : > "$MOCK_LOG"; stage "workspace-$ledger"
   if MOCK_WORKSPACE_LEDGER="$ledger" bash "workspace-$ledger/deploy/vps.sh" "$root/workspace-$ledger" "$sha2"; then exit 1;fi
-  grep -q 'exec .*generate_series(1,74)' "$MOCK_LOG"
+  grep -q 'exec .*generate_series(1,75)' "$MOCK_LOG"
   ! grep -Eq 'stop app|up .*app|run .*migrate|PHARA_(WORKSPACE|MESSENGER)_M[0-9]+_APPROVAL' "$MOCK_LOG"
   grep -Fxq "PHARA_IMAGE=phara:$sha1" .env
   [[ ! -e .cleanup-observed ]]
@@ -348,7 +348,7 @@ for ledger in old partial future missing unreadable extra; do
   : > "$MOCK_LOG"; stage "enabled-workspace-$ledger"
   if MOCK_WORKSPACE_LEDGER="$ledger" bash "enabled-workspace-$ledger/deploy/vps.sh" "$root/enabled-workspace-$ledger" "$sha2"; then exit 1;fi
   grep -q 'run .*migrate scope' "$MOCK_LOG"
-  grep -q 'exec .*generate_series(1,74)' "$MOCK_LOG"
+  grep -q 'exec .*generate_series(1,75)' "$MOCK_LOG"
   ! grep -Eq 'generate_series\(1,13\)|run .*messenger.*backup status|stop app|up .*app|run .* -T migrate$|run .*messenger-migrate|PHARA_(WORKSPACE|MESSENGER)_M[0-9]+_APPROVAL' "$MOCK_LOG"
   [[ $(<.messenger.release) == "phara:$sha1" ]]
 done
@@ -359,7 +359,7 @@ for ledger in live10 live11 live12 old partial future missing unreadable extra; 
   : > "$MOCK_LOG"; stage "enabled-messenger-$ledger"
   if MOCK_MESSENGER_LEDGER="$ledger" bash "enabled-messenger-$ledger/deploy/vps.sh" "$root/enabled-messenger-$ledger" "$sha2"; then exit 1;fi
   grep -q 'run .*migrate scope' "$MOCK_LOG"
-  grep -q 'exec .*generate_series(1,74)' "$MOCK_LOG"
+  grep -q 'exec .*generate_series(1,75)' "$MOCK_LOG"
   grep -q 'exec .*generate_series(1,13)' "$MOCK_LOG"
   ! grep -Eq 'run .*messenger.*backup status|stop app|up .*app|run .* -T migrate$|run .*messenger-migrate|PHARA_(WORKSPACE|MESSENGER)_M[0-9]+_APPROVAL' "$MOCK_LOG"
   [[ $(<.messenger.release) == "phara:$sha1" ]]
@@ -426,7 +426,7 @@ lines=Path(os.environ['MOCK_LOG']).read_text().splitlines()
 verified=lines.index('verified-image-stage')
 status=next(i for i,s in enumerate(lines) if 'run ' in s and 'messenger-backup status' in s)
 stop=next(i for i,s in enumerate(lines) if 'stop app platform messenger' in s)
-workspace=next(i for i,s in enumerate(lines) if 'exec -T -e PGOPTIONS=' in s and 'generate_series(1,74)' in s)
+workspace=next(i for i,s in enumerate(lines) if 'exec -T -e PGOPTIONS=' in s and 'generate_series(1,75)' in s)
 messenger=next(i for i,s in enumerate(lines) if 'exec -T -e PGOPTIONS=' in s and 'generate_series(1,13)' in s)
 ordinary=next(i for i,s in enumerate(lines) if s.endswith('run --rm --no-deps -T migrate'))
 assert verified < workspace < messenger < status < stop < ordinary

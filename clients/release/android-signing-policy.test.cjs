@@ -62,7 +62,7 @@ test("VPS image build and credential-bearing deploy use independent hosted jobs"
   assert.ok(protectedJob.indexOf("BACKUP_SHA  $RUNNER_TEMP")<protectedJob.indexOf("VPS_SSH_KEY:"));
 });
 
-test("post-maintenance 74/13 admits only explicit protected main dispatch; cleanup remains held",()=>{
+test("post-maintenance 75/13 admits only explicit protected main dispatch; cleanup remains held",()=>{
   const deploy=readFileSync(path.join(root,".github/workflows/deploy-vps.yml"),"utf8").replace(/\r\n/g,"\n");
   const b=deploy.indexOf("\n  build:\n"),d=deploy.indexOf("\n  deploy:\n"),c=deploy.indexOf("\n  cleanup-deployment-artifact:\n");
   assert.ok(b>=0&&d>b&&c>d);
@@ -73,7 +73,7 @@ test("post-maintenance 74/13 admits only explicit protected main dispatch; clean
   assert.deepEqual(cleanup.match(/^    if:.*$/gm),["    if: ${{ false }}"]);
   assert.match(deploy,/same_schema_release:\s*\n[^\n]*\n\s*type: boolean\s*\n\s*required: false\s*\n\s*default: false/);
   assert.match(protectedJob,/environment: production-deploy/);
-  const alignment=protectedJob.indexOf("python3 -B -I deploy/test-controller-alignment-74-13.py");
+  const alignment=protectedJob.indexOf("python3 -B -I deploy/test-controller-alignment-75-13.py");
   assert.ok(alignment>=0&&alignment<protectedJob.indexOf("VPS_SSH_KEY:"));
   assert.match(build,/^    if: github\.repository == 'FRIENDLY-FIRE-Games\/Phara' && github\.ref == 'refs\/heads\/main'$/m);
   assert.deepEqual(deploy.slice(deploy.indexOf("\njobs:\n")).match(/^  [\w-]+:$/gm),["  build:","  deploy:","  cleanup-deployment-artifact:"]);
