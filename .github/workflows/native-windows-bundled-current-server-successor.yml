@@ -17,6 +17,7 @@ jobs:
       PHARA_BUNDLED_UI: '1'
       PHARA_MODE1_CURRENT_FIXTURE: '1'
       PHARA_MODE1_EXPECT_DELTA: '1'
+      PHARA_MODE1_EXPECT_DISCUSSIONS: '1'
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -31,6 +32,12 @@ jobs:
           source=$(node clients/release/native-bundled-server-successor.cjs | jq -er .source)
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$source" "$GITHUB_SHA"
+          # A new discussion compatibility proof belongs only to a future
+          # actually deployed reviewed successor, never the existing 15605 pin.
+          test "$source" != ed4625f7241087312dcc606db9f1a3a976e0e2609631652a67f87aba6f217d8d
+          git merge-base --is-ancestor 25afbee8b8857799d5952983700ec1c7559c80d709dbc642e17c6fbd8ddde9bd "$source"
+          git merge-base --is-ancestor 0779f6cdc989aa1adc47e248bb42d74ded4ade96c59380b70c9a85dd227460af "$GITHUB_SHA"
+          git diff --exit-code 0779f6cdc989aa1adc47e248bb42d74ded4ade96c59380b70c9a85dd227460af "$GITHUB_SHA" -- clients/desktop web .github/workflows/native-windows-ci.yml .github/workflows/native-platform-release-workflow.yml
           printf 'source=%s\n' "$source" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -76,4 +83,5 @@ jobs:
           grep -F 'PASS real backend broker phase changed (Linux test provider, not DPAPI)' "$log"
           grep -F 'PASS real backend broker phase revoked (Linux test provider, not DPAPI)' "$log"
           for phase in initial restart changed revoked;do grep -F "PASS grouped successor real backend $phase" "$log";done
+          for phase in off initial restart changed revoked session-revoked;do grep -F "PASS actual discussion cache $phase (Linux test provider, not DPAPI)" "$log";done
           grep -F 'PASS actual official successor 74/13 backend, grouped authorized cache APIs, restart, delta and revoke' "$log"
