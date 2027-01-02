@@ -29,7 +29,7 @@ jobs:
       - id: pin
         run: |
           set -euo pipefail
-          source=$(node clients/release/native-bundled-server-successor.cjs | jq -er .source)
+          source=$(node clients/release/native-bundled-fixture-server.cjs | jq -er .source)
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$source" "$GITHUB_SHA"
           # A new discussion compatibility proof belongs only to a future
