@@ -39,6 +39,10 @@ status=$(owner "INSERT INTO phara_task_statuses(space_id,name,position,is_start,
 task=$(owner "INSERT INTO phara_tasks(space_id,number,status_id,title,version,author_id) VALUES($space,1,$status,'Synthetic current cache task',1,$operator) RETURNING id")
 [[ "$task" =~ ^[1-9][0-9]*$ ]]
 owner "INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id,created_at) VALUES($task,1,'Synthetic current cache task',$status,'Todo',$operator,clock_timestamp())" >/dev/null
+# Multiple unchanged authorized rows make a changed-row delta smaller than a
+# complete page. The old pinned 9f02 server still sends a full 200; an updated
+# exact server compatibility workflow can explicitly require the delta marker.
+owner "INSERT INTO phara_tasks(space_id,number,status_id,title,version,author_id) SELECT $space,n,$status,repeat('Unchanged synthetic row ',3)||n,1,$operator FROM generate_series(2,9) n; INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id,created_at) SELECT id,version,title,status_id,'Todo',author_id,clock_timestamp() FROM phara_tasks WHERE space_id=$space AND id<>$task; UPDATE phara_task_spaces SET last_number=9 WHERE space_id=$space;" >/dev/null
 token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 digest=$(printf %s "$token" | openssl dgst -sha256 -r | cut -d' ' -f1)
 owner "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('$digest','hex'),$account,clock_timestamp()+interval '1 hour',false)" >/dev/null
