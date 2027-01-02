@@ -1,7 +1,7 @@
 name: Dev check - exact bundled Android package, strict provider and KeyStore process restart
 on:
   push:
-    branches: [dev-check/android-bundled-package-review]
+    branches: [dev-check/android-bundled-board-package-d989]
 permissions:
   contents: read
 concurrency:
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   android-bundled-package:
-    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/android-bundled-package-review'
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/android-bundled-board-package-d989'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -26,9 +26,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
-          test "$(git rev-parse HEAD^)" = 183b992cb5ca4dcea10bb4108a6fcbb91adb9bee4cf57435f24bf54d581de2a7
-          test "$(git rev-parse HEAD^^{tree})" = a68f5f0da9b8b71a9e42166ee1ee9412e21e2394592eb603bc719c611a5739f1
-          git diff --exit-code HEAD^ HEAD -- clients/android web .github/workflows/native-platform-release-workflow.yml
+          test "$(git rev-parse HEAD^)" = d989e0e113542c5d21bbdda0e2f3a493c2dbea39a7c3e96c28eef56921b1274d
+          test "$(git rev-parse HEAD^^{tree})" = 8da8193b8d901a659e5f62f541778f182e3123b1ea29ef8fc11f27ea7b34905a
+          git diff --exit-code HEAD^ HEAD -- clients/android web .github/workflows/native-android-ci.yml .github/workflows/native-platform-release-workflow.yml
           curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
