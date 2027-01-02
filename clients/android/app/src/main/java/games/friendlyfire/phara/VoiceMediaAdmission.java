@@ -7,7 +7,7 @@ import java.util.function.LongSupplier;
 /** Internal, ephemeral consent state for a future trusted native publisher. No guest token or device identifier is retained. */
 final class VoiceMediaAdmission {
     enum Kind { MICROPHONE, CAMERA, PROJECTION }
-    record Scope(String origin, String tab, long generation, long account, String room, String session, String client) {
+    record Scope(String origin, String tab, long generation, long account, String room, String session, String client) implements VoiceNativeAuthorization.Scope {
         Scope {
             if(!ServerAddress.canonical(origin).equals(origin)||!ServerAddress.validId(tab)||generation<0||account<1||!ServerAddress.validId(room)||!hex(session)||!hex(client))throw new IllegalArgumentException("voice-scope");
         }
