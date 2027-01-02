@@ -118,7 +118,7 @@ func(s *Service) selectWorkspaceAlertOrdinaryModeReview(ctx context.Context,tx p
 	b:=c.Fence.Seed.Binding
 	if scope!=""&&scope!=b.Scope{return out,presence.ErrDenied}
 	p,e:=lockProspectivePolicyCurrent(ctx,tx,b.Scope,b.Incarnation,b.DeliveryEpoch,account);if e!=nil{return out,e}
-	if p.Recipient.Mode==string(presence.DoNotDisturb){return out,presence.ErrDenied}
+	// DND transitions use the same signed owner mutation as Available/Away.
 	want:=prospectiveRecipientExpectation{GlobalGeneration:p.GlobalGeneration,RecipientGeneration:p.RecipientGeneration,GlobalVersion:p.Global.Version,PersonalVersion:p.Recipient.PersonalVersion,AvailabilityRevision:p.Recipient.AvailabilityRevision}
 	if e=mutateProspectiveModeTx(ctx,tx,prospectiveMutationBinding{Scope:b.Scope,Incarnation:b.Incarnation,DeliveryEpoch:b.DeliveryEpoch},account,sessionHash,want,expected,mode);e!=nil{return out,e}
 	e=tx.QueryRow(ctx,"SELECT mode,COALESCE(label_id::text,''),version,availability_revision FROM phara_presence_review_choices WHERE account_id=$1 FOR SHARE",account).Scan(&out.Mode,&out.LabelID,&out.Version,&out.AvailabilityRevision)

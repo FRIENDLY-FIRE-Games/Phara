@@ -156,6 +156,7 @@ func parsePresenceMenuReviewChange(raw []byte) (presenceMenuReviewChange, error)
 	return result, nil
 }
 func (s *Service) ownPresenceMenuReview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	// Strict same-origin mutation; GET exact own cookie + canonical actor only.
 	if r.Method != http.MethodGet && r.Method != http.MethodPut {
 		respond(w, http.StatusMethodNotAllowed, map[string]string{"error": "method"})
@@ -219,6 +220,9 @@ func (s *Service) ownPresenceMenuReview(w http.ResponseWriter, r *http.Request) 
 	if e != nil {
 		presenceMenuReviewError(w, e)
 		return
+	}
+	if s.presenceReview != nil {
+		w.Header().Set("X-Phara-Presence-DND", "1")
 	}
 	respond(w, http.StatusOK, v)
 }

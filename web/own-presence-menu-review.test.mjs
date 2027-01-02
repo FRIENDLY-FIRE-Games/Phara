@@ -23,3 +23,16 @@ test("transport fixed self route, no arbitrary origin/target, no store",async()=
  let call;const transport=ownPresenceReviewTransport(async(url,init)=>{call={url,init};return new Response(JSON.stringify(snap()),{status:200});});
  await transport(identity,{kind:"mode",expectedVersion:1,mode:"available"},new AbortController().signal);assert.equal(call.url,"/api/auth/personal/presence-review");assert.equal(call.init.headers["X-Phara-Account"],"7");assert.equal(call.init.headers["X-Phara-Presence-Scope"],scope);assert.equal(call.init.cache,"no-store");assert.equal(call.init.redirect,"error");assert.equal(call.init.credentials,"same-origin");assert.equal(call.init.method,"PUT");assert.deepEqual(JSON.parse(call.init.body),{kind:"mode",expectedVersion:1,mode:"available"});
 });
+
+test("DND control requires exact current response header; old server and stale owner do not advertise",async()=>{
+ let id={...identity},header="1",body=snap();
+ const request=async()=>new Response(JSON.stringify(body),{status:200,headers:header?{"X-Phara-Presence-DND":header}:{}});
+ const model=createOwnPresenceReviewModel(()=>id,ownPresenceReviewTransport(request));
+ assert.equal(await model.refresh(),true);assert.equal(model.current().dndAvailable,true);
+ header="";assert.equal(await model.refresh(),true);assert.equal(model.current().dndAvailable,false);
+ header="1, 1";assert.equal(await model.refresh(),true);assert.equal(model.current().dndAvailable,false);
+ header="1";body=snap({mode:"dnd",status:"offline",version:2});
+ assert.equal(await model.refresh(),true);assert.equal(model.current().snapshot.mode,"dnd");
+ assert.equal(model.current().snapshot.status,"offline");id={...id,accountId:8,epoch:2};
+ assert.equal(await model.refresh(),false);assert.equal(model.current().dndAvailable,undefined);
+});

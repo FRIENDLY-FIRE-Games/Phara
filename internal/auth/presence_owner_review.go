@@ -74,36 +74,57 @@ func setPresenceReviewActivity(ctx context.Context, tx pgx.Tx, f presenceOwnerId
 	return checkpointPresenceReview(ctx, tx, f, f.proof.CheckedAt, false)
 }
 
-// Stage-one mode choice is not an admin mutation. The actual current owner CAS
-// handles Available/Away only; global DND remains unavailable until its
-// separate durable cross-service suppression is fully integrated.
+// Manual account choice is not an admin mutation. The owner CAS persists all
+// three choices; enrolled optional delivery requires the signed fence mutation.
 func (s *Service) selectPresenceReviewMode(parent context.Context, account int64, sessionHash []byte, expected int64, mode presence.Mode) (presence.Settings, error) {
 	return s.selectPresenceReviewModeBound(parent, account, sessionHash, "", expected, mode)
 }
 func (s *Service) selectPresenceReviewModeBound(parent context.Context, account int64, sessionHash []byte, scope string, expected int64, mode presence.Mode) (presence.Settings, error) {
-	// Stage 1 never claims global DND. Existing voice-only preference remains
-	// independent until real owner effective call/alert consumers are wired.
-	if mode != presence.Available && mode != presence.ManualAway {
+	// The separate voice-only preference is not changed by this account choice.
+	if s == nil || s.db == nil || s.presenceReview == nil || (mode != presence.Available && mode != presence.ManualAway && mode != presence.DoNotDisturb) {
 		return presence.Settings{}, presence.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	var result presence.Settings
 	e := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if config:=s.workspaceAlertReviewConfig;config!=nil{if _,found:=config.Fence.Seed.Initial(account);found{var e error;result,e=s.selectWorkspaceAlertOrdinaryModeReview(ctx,tx,account,sessionHash,scope,expected,mode);return e}}
+		if config := s.workspaceAlertReviewConfig; config != nil {
+			if _, found := config.Fence.Seed.Initial(account); found {
+				var e error
+				result, e = s.selectWorkspaceAlertOrdinaryModeReview(ctx, tx, account, sessionHash, scope, expected, mode)
+				return e
+			}
+		}
+		// Serialize the un-enrolled fallback with the existing exclusive
+		// epoch-admission lock. An enrolled/pending epoch must never be
+		// changed without writing its exact signed mutation event.
+		ordinaryScope := s.presenceReview.Scope
+		if scope != "" && scope != ordinaryScope {
+			return presence.ErrDenied
+		}
+		if _, e := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended('phara:prospective-epoch:'||$1::text,0))", ordinaryScope); e != nil {
+			return e
+		}
 		f, e := lockPresenceReviewIdentity(ctx, tx, account, sessionHash)
 		if e != nil {
 			return e
 		}
-		if scope != "" && f.proof.Binding.Scope != scope {
+		if f.proof.Binding.Scope != ordinaryScope || f.proof.Binding.Incarnation != s.presenceIncarnation || scope != "" && f.proof.Binding.Scope != scope {
 			return presence.ErrDenied
 		}
 		old, e := lockPresenceReviewChoice(ctx, tx, account)
 		if e != nil {
 			return e
 		}
-		if old.Mode == presence.DoNotDisturb {
+		var safe bool
+		if e = tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM public.phara_quiet_prospective_epochs ep WHERE ep.retired_at IS NULL AND (ep.server_scope<>$1::uuid OR ep.presence_incarnation<>$2::uuid OR ep.committed_at IS NULL OR ep.writer_receipt_sha256 IS NULL OR EXISTS(SELECT 1 FROM public.phara_quiet_prospective_policy_fences q WHERE q.delivery_epoch=ep.delivery_epoch AND q.recipient_id=$3)))`, f.proof.Binding.Scope, f.proof.Binding.Incarnation, account).Scan(&safe); e != nil {
+			return e
+		}
+		if !safe {
 			return presence.ErrDenied
+		}
+		if old.AvailabilityRevision == math.MaxInt64 && ((old.Mode == presence.DoNotDisturb) != (mode == presence.DoNotDisturb)) {
+			return presence.ErrConflict
 		}
 		now := f.proof.CheckedAt
 		state, e := presence.New(f.proof.Binding, old, time.Time{})
@@ -122,9 +143,7 @@ func (s *Service) selectPresenceReviewModeBound(parent context.Context, account 
 			if tag.RowsAffected() != 1 {
 				return presence.ErrConflict
 			}
-			if next.AvailabilityRevision != old.AvailabilityRevision {
-				return presence.ErrDenied
-			}
+
 		}
 		if e = setPresenceReviewActivity(ctx, tx, f, true, false); e != nil {
 			return e
