@@ -41,3 +41,8 @@ func TestVirginEpochOperatorWireConfirmation(t *testing.T){
  if !ReadVirginEpochWire(bytes.NewReader(raw),&decoded)||!p.VerifyCommitted(decoded,final,at){t.Fatal("wire exact decode")}
  if ReadVirginEpochWire(bytes.NewReader(append(append([]byte(nil),raw...),byte(' '))),&decoded){t.Fatal("noncanonical accepted")}
 }
+
+func TestVirginEpochPinnedDialAddress(t *testing.T){
+ if v,e:=pinnedVirginEpochDialAddress("172.31.0.3","tcp",VirginEpochHost);e!=nil||v!="172.31.0.3:8446"{t.Fatal("exact dial rejected",e)}
+ for _,tc:=range []struct{ip,network,address string}{{"8.8.8.8","tcp",VirginEpochHost},{"messenger","tcp",VirginEpochHost},{"127.0.0.1","tcp",VirginEpochHost},{"::1","tcp",VirginEpochHost},{"172.31.0.3","udp",VirginEpochHost},{"172.31.0.3","tcp","messenger:8444"},{"172.31.0.3","tcp","other:8446"}}{if _,e:=pinnedVirginEpochDialAddress(tc.ip,tc.network,tc.address);e==nil{t.Errorf("unexpected dial accepted: %+v",tc)}}
+}

@@ -1,0 +1,130 @@
+# Review only: not auto-loaded. Requires compose.yaml, compose.messenger.yaml
+# and the existing independently reviewed presence-private overlay. This is
+# a future isolated admission acceptance input, NOT production provisioning.
+# No host ports, Caddy route, secrets generation or delivery mode.
+services:
+  app:
+    networks:
+      default: {}
+      presence-control: {}
+      quiet-virgin:
+        ipv4_address: ${PHARA_QUIET_VIRGIN_OWNER_INTERFACE_IP:?reviewed exact private app address}
+    environment:
+      PHARA_QUIET_VIRGIN_OWNER_ENABLED: ${PHARA_QUIET_VIRGIN_OWNER_ENABLED:-0}
+      PHARA_WORKSPACE_ALERTS_ENABLED: "0"
+      PHARA_QUIET_FENCE_DELIVERY_ENABLED: "0"
+      PHARA_MENTION_OWNER_ENABLED: "0"
+      PHARA_WORKSPACE_QUIET_CONTROL_ENABLED: "0"
+      PHARA_QUIET_VIRGIN_OWNER_INTERFACE_IP: ${PHARA_QUIET_VIRGIN_OWNER_INTERFACE_IP:?reviewed exact private app address}
+      PHARA_QUIET_VIRGIN_EPOCH_PIN_SHA256: ${PHARA_QUIET_VIRGIN_EPOCH_PIN_SHA256:?independently approved pin digest}
+      PHARA_QUIET_VIRGIN_WRITER_LISTEN_IP: ${PHARA_QUIET_VIRGIN_WRITER_LISTEN_IP:?reviewed exact private writer address}
+      PHARA_QUIET_VIRGIN_WRITER_SUBNET: ${PHARA_QUIET_VIRGIN_WRITER_SUBNET:?reviewed collision-checked private /29}
+    volumes:
+      - type: bind
+        source: /etc/phara/quiet-virgin/owner/phara_virgin_epoch_pin.json
+        target: /run/secrets/phara_virgin_epoch_pin.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/owner/phara_virgin_epoch_owner-signing-seed
+        target: /run/secrets/phara_virgin_epoch_owner-signing-seed
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/owner/phara_virgin_epoch_ring-witness-seed
+        target: /run/secrets/phara_virgin_epoch_ring-witness-seed
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/owner/phara_virgin_epoch_ring-permit-public
+        target: /run/secrets/phara_virgin_epoch_ring-permit-public
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/owner/phara_virgin_epoch_writer-ca.pem
+        target: /run/secrets/phara_virgin_epoch_writer-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/owner/phara_virgin_epoch_writer-spki
+        target: /run/secrets/phara_virgin_epoch_writer-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/owner/phara_virgin_epoch_owner-client-cert.pem
+        target: /run/secrets/phara_virgin_epoch_owner-client-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/owner/phara_virgin_epoch_owner-client-key.pem
+        target: /run/secrets/phara_virgin_epoch_owner-client-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+  messenger:
+    # Existing app:8443 Presence uses a different, fixed private interface.
+    # Keep that existing endpoint deterministic when two networks are shared.
+    extra_hosts:
+      app: ${PHARA_PRESENCE_CONTROL_LISTEN_IP:?existing exact private app Presence address}
+    networks:
+      messenger-control: {}
+      messenger-data: {}
+      presence-control: {}
+      quiet-virgin:
+        ipv4_address: ${PHARA_QUIET_VIRGIN_WRITER_LISTEN_IP:?reviewed exact private messenger address}
+    environment:
+      PHARA_QUIET_VIRGIN_WRITER_ENABLED: ${PHARA_QUIET_VIRGIN_WRITER_ENABLED:-0}
+      PHARA_QUIET_FENCE_WRITER_ENABLED: "0"
+      PHARA_MESSENGER_MENTION_RUNTIME_ENABLED: "0"
+      PHARA_QUIET_VIRGIN_EPOCH_PIN_SHA256: ${PHARA_QUIET_VIRGIN_EPOCH_PIN_SHA256:?independently approved pin digest}
+      PHARA_QUIET_VIRGIN_WRITER_LISTEN_IP: ${PHARA_QUIET_VIRGIN_WRITER_LISTEN_IP:?reviewed exact private writer address}
+      PHARA_QUIET_VIRGIN_WRITER_SUBNET: ${PHARA_QUIET_VIRGIN_WRITER_SUBNET:?reviewed collision-checked private /29}
+    volumes:
+      - type: bind
+        source: /etc/phara/quiet-virgin/writer/phara_virgin_epoch_pin.json
+        target: /run/secrets/phara_virgin_epoch_pin.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/writer/phara_virgin_epoch_writer-receipt-seed
+        target: /run/secrets/phara_virgin_epoch_writer-receipt-seed
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/writer/phara_virgin_epoch_ring-witness-public
+        target: /run/secrets/phara_virgin_epoch_ring-witness-public
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/writer/phara_virgin_epoch_ring-permit-public
+        target: /run/secrets/phara_virgin_epoch_ring-permit-public
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/writer/phara_virgin_epoch_owner-ca.pem
+        target: /run/secrets/phara_virgin_epoch_owner-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/writer/phara_virgin_epoch_owner-spki
+        target: /run/secrets/phara_virgin_epoch_owner-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/writer/phara_virgin_epoch_writer-server-cert.pem
+        target: /run/secrets/phara_virgin_epoch_writer-server-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/quiet-virgin/writer/phara_virgin_epoch_writer-server-key.pem
+        target: /run/secrets/phara_virgin_epoch_writer-server-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+networks:
+  quiet-virgin:
+    internal: true
+    enable_ipv6: false
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${PHARA_QUIET_VIRGIN_WRITER_SUBNET:?reviewed collision-checked private /29}
+          gateway: ${PHARA_QUIET_VIRGIN_GATEWAY:?reviewed first host in private /29}
