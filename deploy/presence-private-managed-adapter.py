@@ -177,7 +177,7 @@ class Host:
         # Compose env, stays bounded in-process and is never printed.
         plan=self.t._compose_recreate_plan(release,str(base),presence)
         cmd=plan["commands"][0];prefix=cmd[:cmd.index("up")]
-        env=dict(self.v.DIRECT);env["PHARA_IMAGE"]=plan["image"];env["PHARA_MESSENGER_CHANNEL_INFO_ENABLED"]=self.v.channel_info_setting()
+        env=dict(self.v.DIRECT);env["PHARA_IMAGE"]=plan["image"];env["PHARA_MESSENGER_CHANNEL_INFO_ENABLED"]=self.v.channel_info_setting();env["PHARA_MESSENGER_DISCUSSIONS_ENABLED"]=self.v.discussion_setting()
         p=subprocess.run(prefix+["config","--format","json"],cwd=ROOT,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60)
         need(p.returncode==0 and 0<len(p.stdout)<=2097152,"compose-render")
         return json.loads(p.stdout,object_pairs_hook=self.t.unique)
@@ -319,7 +319,7 @@ class Host:
         need(APPROVED,"presence-execution-not-approved")
         for cmd in plan["commands"]:
             need(cmd[0]=="/usr/bin/docker" and cmd[-1] in ("app","messenger"),"command-plan")
-            env=dict(self.v.DIRECT);env["PHARA_IMAGE"]=plan["image"];env["PHARA_MESSENGER_CHANNEL_INFO_ENABLED"]=self.v.channel_info_setting()
+            env=dict(self.v.DIRECT);env["PHARA_IMAGE"]=plan["image"];env["PHARA_MESSENGER_CHANNEL_INFO_ENABLED"]=self.v.channel_info_setting();env["PHARA_MESSENGER_DISCUSSIONS_ENABLED"]=self.v.discussion_setting()
             p=subprocess.run(cmd,cwd=ROOT,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=150)
             need(p.returncode==0,"presence-recreate")
     def reanchor_voice(self,observed,oldvoice):

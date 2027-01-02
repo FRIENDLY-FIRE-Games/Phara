@@ -472,3 +472,9 @@ button.messenger-attachment:disabled{opacity:.55;}
 .messenger-sidebar-results[hidden]{display:none;}
 .messenger-category-toggle:disabled{opacity:1;cursor:default;}
 @media(max-width:640px){.messenger-header[data-mobile-channel="true"] .messenger-toolbar.app-header{grid-column:1;}.messenger-brand.rail-brand{gap:.15rem;}.messenger-header-add-button{inline-size:2.75rem;block-size:2.75rem;min-inline-size:2.75rem;}.messenger-filter-button,.messenger-sidebar-search input{block-size:2.75rem;}.messenger-filter-button{inline-size:2.75rem;}}
+
+.messenger-mention-symbol{display:inline-flex;align-items:center;justify-content:center;width:1.1rem;height:1.1rem;font-weight:650;}
+.messenger-mentions-dialog section{min-height:8rem;}
+.messenger-mention-rows{display:grid;gap:.3rem;max-height:min(65vh,36rem);overflow:auto;}
+.messenger-mention-rows .messenger-discussion-preview{text-align:start;width:100%;}
+.messenger-mention-rows time{font-size:.78rem;}

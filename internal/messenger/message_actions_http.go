@@ -58,6 +58,14 @@ func (s Server) threadHistory(w http.ResponseWriter, r *http.Request) {
 		messageError(w, err)
 		return
 	}
+	if threadCacheRequested(r, r.PathValue("id"), r.PathValue("root"), before, limit) {
+		if err = s.Store.recheckThreadCache(r.Context(), cap, r.PathValue("id"), page); err != nil {
+			messageError(w, err)
+			return
+		}
+		s.writeThreadCache(w, r, cap, r.PathValue("id"), page)
+		return
+	}
 	response(w, http.StatusOK, page)
 }
 func (s Server) channelPins(w http.ResponseWriter, r *http.Request) {

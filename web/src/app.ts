@@ -26,7 +26,7 @@ import { setupCLIAccess } from "./cli-access.js";
 import {setupPersonalCLIApproval} from "./personal-cli-approval.js";
 import { setupAudit } from "./audit.js";
 import { setupWorkspaceView, type View } from "./workspace-view.js";
-import {mountWorkspaceBoardRead} from "./visual-board/workspace-board-read.js";
+import {mountWorkspaceBoardRead,completeBoardReadBundle} from "./visual-board/workspace-board-read.js";
 import {currentBoardModuleScope,boardRequestInView} from "./workspace-board-gate.js";
 import {BoardFailure,type Scope} from "./visual-board/structural-client.js";
 import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
@@ -402,7 +402,17 @@ window.addEventListener("phara-open-rich-task",event=>{
 });
 const clientUpdates = setupClientUpdates(api, prepareCurrentTab);
 const returnMessenger = document.querySelector<HTMLButtonElement>("#return-messenger")!;
-const boardRead=mountWorkspaceBoardRead(document.querySelector<HTMLElement>("#board-view-content")!,async(scope,q,signal)=>boardReadRequest(scope,"snapshot",q,signal),async(scope,q,signal)=>boardReadRequest(scope,"presentation",q,signal),{policy:(s,body,signal)=>boardReadRequest(s,"policy",undefined,signal,body,body?"PUT":"GET"),comments:{read:(s,q,signal)=>boardReadRequest(s,"comments",q,signal),apply:(s,q,signal)=>boardReadRequest(s,"comments",undefined,signal,q,"POST")},live:{request:(s,q,signal)=>boardReadRequest(s,"live",undefined,signal,q,"POST")},history:(s,q,signal)=>boardReadRequest(s,"history",q,signal)});
+const boardRead=mountWorkspaceBoardRead(document.querySelector<HTMLElement>("#board-view-content")!,async(scope,q,signal)=>boardReadRequest(scope,"snapshot",q,signal),async(scope,q,signal)=>boardReadRequest(scope,"presentation",q,signal),{policy:(s,body,signal)=>boardReadRequest(s,"policy",undefined,signal,body,body?"PUT":"GET"),comments:{read:(s,q,signal)=>boardReadRequest(s,"comments",q,signal),apply:(s,q,signal)=>boardReadRequest(s,"comments",undefined,signal,q,"POST")},live:{request:(s,q,signal)=>boardReadRequest(s,"live",undefined,signal,q,"POST")},history:(s,q,signal)=>boardReadRequest(s,"history",q,signal),bundle:boardReadBundle});
+async function boardReadBundle(scope:Scope,signal:AbortSignal){
+ const authority=spaceView&&mountedAuthority(spaceView),server=notificationServerScope;
+ if(!authority||!server||!boardRequestInView(scope,currentBoardModuleScope(visualBoardReadEnabled,authority,spaceView?.role),account.dataset.activeView))return;
+ const current=()=>{const now=spaceView&&mountedAuthority(spaceView);return !signal.aborted&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(authority,now)&&boardRequestInView(scope,currentBoardModuleScope(visualBoardReadEnabled,now,spaceView?.role),account.dataset.activeView);};
+ const native=(window as Window&{pharaLibraryPageCache?:{readBoard?:()=>Promise<{page:unknown;route:string;serverScope:string;source:string}|undefined>}}).pharaLibraryPageCache;
+ const android=androidLibraryPagePort();if(!native?.readBoard&&!android)return;
+ if(!current())return;let result;try{result=await (native?.readBoard?native.readBoard():readAndroidLibraryPage<unknown>(android!,"readBoard",signal));}catch{return;}
+ if(!current())return;if(result?.serverScope!==server||result.route!==`/api/spaces/${scope.spaceId}/board/cache-snapshot`||!['live-200','live-304'].includes(result.source))return;
+ return completeBoardReadBundle(result.page);
+}
 async function boardReadRequest(scope:Scope,path:"snapshot"|"presentation"|"policy"|"comments"|"live"|"history",q:object|undefined,signal:AbortSignal,body?:Record<string,unknown>,method="GET"){
  const current=currentBoardModuleScope(visualBoardReadEnabled,spaceView&&mountedAuthority(spaceView),spaceView?.role);
  if(!boardRequestInView(scope,current,account.dataset.activeView)||((path==="policy"||path==="comments")&&!visualBoardCommentsEnabled)||(path==="live"&&!visualBoardLiveEnabled)||(path==="history"&&!visualBoardHistoryEnabled))throw new BoardFailure("denied");

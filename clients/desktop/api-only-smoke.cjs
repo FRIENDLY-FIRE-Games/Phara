@@ -21,7 +21,7 @@ async function run(){
   const peerID='00000000-0000-4000-8000-000000000025',newPeerID='00000000-0000-4000-8000-000000000026',membershipProof='M'.repeat(43),receiptBefore='T'.repeat(43),receiptAfter='U'.repeat(43);
   const peerMessage=(id,seq,text)=>({id,channelId:channelID,messageSeq:seq,authorId:99,createdAt:'2026-01-01T00:00:00Z',version:1,schemaVersion:1,body:{type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]},plainText:text});
   const peer=peerMessage(peerID,2,'Synthetic cached peer message'),newPeer=peerMessage(newPeerID,3,'Synthetic new delta message');
-  const {cacheSpace,cachePage,cacheRoute,cacheTag,cacheDetail,detailRoute,detailTag,libraryFolder,libraryTree,libraryDoc,libraryPages,personalNavigation,personalInbox,personalPages,discussionFixture}=require('./api-only-smoke-cache-fixture.cjs');const discussionPage=discussionFixture(channelID,peerID);
+  const {cacheSpace,cachePage,cacheRoute,cacheTag,cacheDetail,detailRoute,detailTag,libraryFolder,libraryTree,libraryDoc,libraryBoard,libraryPages,personalNavigation,personalInbox,personalPages,discussionFixture}=require('./api-only-smoke-cache-fixture.cjs');const discussionPage=discussionFixture(channelID,peerID);
   async function fixture(name,token,accountId){
    let origin='',message;const email=name.toLowerCase()+'@fixture.example.test';const server=https.createServer({key:keyBytes,cert:certBytes},async(req,res)=>{
     const requestURL=new URL(req.url,origin),p=requestURL.pathname;const record={name,path:p,query:requestURL.search,method:req.method,origin:req.headers.origin??'',cookie:req.headers.cookie??''};records.push(record);
@@ -214,12 +214,13 @@ async function run(){
    }
    const personalNames=await fs.readdir(personalDir);assert.equal(personalNames.length,3);for(const n of personalNames)assert.equal((await fs.readFile(path.join(personalDir,n))).includes(Buffer.from('Synthetic private inbox')),false);
    const libraryDir=path.join(profile,'task-page-private-v1','library-page-representation-v1');
-   const readLibrary=id=>evalGuest(id,'window.pharaLibraryPageCache.read()'),readTree=id=>evalGuest(id,'window.pharaLibraryPageCache.readTree()');
+   const readLibrary=id=>evalGuest(id,'window.pharaLibraryPageCache.read()'),readTree=id=>evalGuest(id,'window.pharaLibraryPageCache.readTree()'),readBoard=id=>evalGuest(id,'window.pharaLibraryPageCache.readBoard()');
    const initialLibrary=await waitFor(()=>readLibrary(aid),'initial authorized library folder IPC');assert.deepEqual(initialLibrary.page,libraryFolder);
    const initialTree=await waitFor(()=>readTree(aid),'initial authorized library root tree IPC');assert.deepEqual(initialTree.page,libraryTree);
+   const initialBoard=await waitFor(()=>readBoard(aid),'initial authorized complete Board IPC');assert.deepEqual(initialBoard.page,libraryBoard);assert.equal(initialBoard.source,'live-200');
    const selectLibraryDoc=async id=>{await evalGuest(id,"location.assign('/?space=7&document=3');true");await waitFor(()=>evalGuest(id,"!!window.pharaLibraryPageCache&&new URLSearchParams(location.search).get('space')==='7'&&new URLSearchParams(location.search).get('document')==='3'&&!!document.querySelector('#space-access:not([hidden])')"),'actual selected library document route');};
    await selectLibraryDoc(aid);const docBefore=await waitFor(()=>readLibrary(aid),'initial selected document native cache');assert.deepEqual(docBefore.page,libraryDoc);
-   const libraryNames=await fs.readdir(libraryDir);assert.ok(libraryNames.length>=3);for(const n of libraryNames){const bytes=await fs.readFile(path.join(libraryDir,n));assert.equal(bytes.includes(Buffer.from('Synthetic saved document')),false);assert.equal(bytes.includes(Buffer.from('Synthetic folder')),false);}
+   const libraryNames=await fs.readdir(libraryDir);assert.ok(libraryNames.length>=4);for(const n of libraryNames){const bytes=await fs.readFile(path.join(libraryDir,n));assert.equal(bytes.includes(Buffer.from('Synthetic saved document')),false);assert.equal(bytes.includes(Buffer.from('Synthetic folder')),false);assert.equal(bytes.includes(Buffer.from('Synthetic private board')),false);}
    phase='packaged Messenger durable history';historyPhase=true;
    const historyPath='/messenger/?channel='+channelID,historyEndpoint='/api/messenger/v1/channels/'+channelID,historyDir=path.join(profile,'task-page-private-v1','messenger-history-v1');
    const selectHistory=async id=>{if(!await evalGuest(id,`location.pathname==='/messenger/'&&location.search.includes('channel='+${JSON.stringify(channelID)})`))await evalGuest(id,`location.assign(${JSON.stringify(historyPath)});true`);await waitFor(()=>evalGuest(id,`!!window.pharaMessengerHistoryCache&&document.querySelector('#messenger-channel-name')?.textContent==='Fixture channel'&&location.search.includes('channel='+${JSON.stringify(channelID)})`),'actual selected authorized Messenger channel');};
@@ -282,9 +283,11 @@ async function run(){
    console.log('PASS ordinary packaged main+preload authorized navigation and inbox/unread inbox encrypted restart 304, denial purge');
    const libraryAfter=await waitFor(()=>readLibrary(aid),'folder cache after restart'),treeAfter=await waitFor(()=>readTree(aid),'tree cache after restart');
    assert.equal(libraryAfter.source,'live-304');assert.deepEqual(libraryAfter.page,libraryFolder);assert.equal(treeAfter.source,'live-304');assert.deepEqual(treeAfter.page,libraryTree);
+   const boardAfter=await waitFor(()=>readBoard(aid),'complete Board cache after restart');assert.equal(boardAfter.source,'live-304');assert.deepEqual(boardAfter.page,libraryBoard);
    await selectLibraryDoc(aid);const docAfter=await waitFor(()=>readLibrary(aid),'selected document cache after restart');assert.equal(docAfter.source,'live-304');assert.deepEqual(docAfter.page,libraryDoc);
-   libraryDenied=true;assert.equal(await readLibrary(aid),undefined);await selectCacheSpace(aid);assert.equal(await readLibrary(aid),undefined);assert.equal(await readTree(aid),undefined);assert.deepEqual(await fs.readdir(libraryDir),[]);libraryDenied=false;
+   libraryDenied=true;assert.equal(await readLibrary(aid),undefined);await selectCacheSpace(aid);assert.equal(await readLibrary(aid),undefined);assert.equal(await readTree(aid),undefined);assert.equal(await readBoard(aid),undefined);assert.deepEqual(await fs.readdir(libraryDir),[]);libraryDenied=false;
    console.log('PASS ordinary packaged main+preload authorized channel list, library folder and root tree encrypted restart 304, denial purge');
+   console.log('PASS ordinary packaged main+preload complete Board encrypted restart 304, denial purge');
    cacheDenied=true;assert.equal(await readCache(aid),undefined);assert.equal(await readDetail(aid),undefined);assert.deepEqual(await fs.readdir(dir),[]);cacheDenied=false;cachePhase=false;
    console.log('PASS ordinary packaged main+preload authorized task cache, encrypted local file, process restart 304 without redownload, revoked representation purge');
   }

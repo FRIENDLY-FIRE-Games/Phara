@@ -1,0 +1,107 @@
+# Review-only independent durable mention source; never auto-load.
+# Include alongside existing exact private Presence overlay after separate operator review.
+services:
+  app:
+    networks:
+      mention-source:
+        ipv4_address: ${PHARA_MENTION_SOURCE_OWNER_IP:?reviewed exact private address}
+    environment:
+      PHARA_MENTION_SOURCE_OWNER_ENABLED: ${PHARA_MENTION_SOURCE_OWNER_ENABLED:-0}
+      PHARA_MENTION_SOURCE_OWNER_IP: ${PHARA_MENTION_SOURCE_OWNER_IP:?reviewed exact pin}
+      PHARA_MENTION_SOURCE_WRITER_IP: ${PHARA_MENTION_SOURCE_WRITER_IP:?reviewed exact pin}
+      PHARA_MENTION_SOURCE_SUBNET: ${PHARA_MENTION_SOURCE_SUBNET:?reviewed exact pin}
+      PHARA_MENTION_AUDIENCE_KEY_ID: ${PHARA_MENTION_AUDIENCE_KEY_ID:?reviewed exact pin}
+      PHARA_QUIET_VIRGIN_OWNER_ENABLED: "0"
+      PHARA_WORKSPACE_ALERTS_ENABLED: "0"
+      PHARA_QUIET_FENCE_DELIVERY_ENABLED: "0"
+      PHARA_MENTION_OWNER_ENABLED: "0"
+      PHARA_WORKSPACE_QUIET_CONTROL_ENABLED: "0"
+    volumes:
+      - type: bind
+        source: /etc/phara/mention-source/owner/phara_mention_audience-request
+        target: /run/secrets/phara_mention_audience-request
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/owner/phara_mention_audience-signing-seed
+        target: /run/secrets/phara_mention_audience-signing-seed
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/owner/phara_mention_messenger-spki
+        target: /run/secrets/phara_mention_messenger-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/owner/phara_mention_owner-client-ca.pem
+        target: /run/secrets/phara_mention_owner-client-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/owner/phara_mention_owner-server-cert.pem
+        target: /run/secrets/phara_mention_owner-server-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/owner/phara_mention_owner-server-key.pem
+        target: /run/secrets/phara_mention_owner-server-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+  messenger:
+    # Existing app:8443 must stay on the original Presence interface;
+    # source app:8445 uses an independent numeric pinned dial.
+    extra_hosts:
+      app: ${PHARA_PRESENCE_CONTROL_LISTEN_IP:?existing exact private app Presence address}
+    networks:
+      mention-source:
+        ipv4_address: ${PHARA_MENTION_SOURCE_WRITER_IP:?reviewed exact private address}
+    environment:
+      PHARA_MESSENGER_MENTION_SOURCE_ENABLED: ${PHARA_MESSENGER_MENTION_SOURCE_ENABLED:-0}
+      PHARA_MENTION_SOURCE_OWNER_IP: ${PHARA_MENTION_SOURCE_OWNER_IP:?reviewed exact pin}
+      PHARA_MENTION_SOURCE_WRITER_IP: ${PHARA_MENTION_SOURCE_WRITER_IP:?reviewed exact pin}
+      PHARA_MENTION_SOURCE_SUBNET: ${PHARA_MENTION_SOURCE_SUBNET:?reviewed exact pin}
+      PHARA_MENTION_AUDIENCE_KEY_ID: ${PHARA_MENTION_AUDIENCE_KEY_ID:?reviewed exact pin}
+      PHARA_QUIET_VIRGIN_WRITER_ENABLED: "0"
+      PHARA_QUIET_FENCE_WRITER_ENABLED: "0"
+      PHARA_MESSENGER_MENTION_RUNTIME_ENABLED: "0"
+      PHARA_CHANNEL_MENTIONS_ENABLED: "0"
+    volumes:
+      - type: bind
+        source: /etc/phara/mention-source/writer/phara_mention_audience-request
+        target: /run/secrets/phara_mention_audience-request
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/writer/phara_mention_audience-public
+        target: /run/secrets/phara_mention_audience-public
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/writer/phara_mention_owner-spki
+        target: /run/secrets/phara_mention_owner-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/writer/phara_mention_owner-ca.pem
+        target: /run/secrets/phara_mention_owner-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/writer/phara_mention_messenger-client-cert.pem
+        target: /run/secrets/phara_mention_messenger-client-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/mention-source/writer/phara_mention_messenger-client-key.pem
+        target: /run/secrets/phara_mention_messenger-client-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+networks:
+  mention-source:
+    internal: true
+    enable_ipv6: false
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${PHARA_MENTION_SOURCE_SUBNET:?reviewed collision-checked private /29}
+          gateway: ${PHARA_MENTION_SOURCE_GATEWAY:?reviewed derived private gateway}

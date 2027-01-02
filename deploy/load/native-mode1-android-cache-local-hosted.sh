@@ -83,6 +83,8 @@ grep -F 'PASS Messenger joined-list synthetic prepare with real AndroidKeyStore 
 grep -F 'PASS Messenger joined-list synthetic restart with real AndroidKeyStore conditional 200/304 and denial' "$work/cache.log"
 grep -F 'PASS actual library AndroidKeyStore six fixed DTOs/namespace, saved manual draft checks, profile isolation, opaque encryption and fresh nonce' "$work/cache.log"
 grep -F 'PASS actual library process-restart DTOs, tamper/cross-profile denial, exact namespace key/file removal and purge' "$work/cache.log"
+grep -F 'PASS actual bounded Board complete DTO encrypted record, no partial scene' "$work/cache.log"
+grep -F 'PASS actual bounded Board process-restart DTO and exact namespace purge' "$work/cache.log"
 grep -F 'PASS Workspace personal navigation/inbox/unread synthetic prepare with real AndroidKeyStore conditional exact ETag and role/denial' "$work/cache.log"
 grep -F 'PASS Workspace personal navigation/inbox/unread synthetic restart with real AndroidKeyStore conditional exact ETag and role/denial' "$work/cache.log"
 grep -F 'PASS actual task detail DTO/role and nonexportable encrypted selected record plus raw changed-row delta reconstruction' "$work/cache.log"

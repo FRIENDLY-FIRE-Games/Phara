@@ -92,7 +92,7 @@ func (s *Service) channelMentionAudienceReview(parent context.Context, requestKe
 		args := []any{accounts}
 		here := b.Kinds&presence.MentionReasonHere != 0
 		if here {
-			query = "SELECT wanted.id,(a.id IS NOT NULL AND a.activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id)),COALESCE(c.mode,''),EXISTS(SELECT 1 FROM phara_presence_review_leases l JOIN phara_presence_review_connection_handles h ON h.lease_id=l.id JOIN phara_web_sessions w ON w.account_id=l.account_id AND w.platform_session_id=l.session_id AND w.platform_session_epoch=l.session_epoch WHERE l.account_id=wanted.id AND l.incarnation=$2::uuid AND l.expires_at>$3 AND w.expires_at>$3),EXISTS(SELECT 1 FROM phara_presence_review_leases l JOIN phara_web_sessions w ON w.account_id=l.account_id AND w.platform_session_id=l.session_id AND w.platform_session_epoch=l.session_epoch WHERE l.account_id=wanted.id AND l.incarnation=$2::uuid AND l.expires_at>$3 AND w.expires_at>$3 AND NOT EXISTS(SELECT 1 FROM phara_presence_review_connection_handles h WHERE h.lease_id=l.id)),EXISTS(SELECT 1 FROM phara_presence_review_activity x WHERE x.account_id=wanted.id AND x.incarnation=$2::uuid AND x.last_activity<=$3 AND x.last_activity>$3::timestamptz-interval '5 minutes') FROM unnest($1::bigint[]) wanted(id) LEFT JOIN phara_accounts a ON a.id=wanted.id LEFT JOIN phara_presence_review_choices c ON c.account_id=wanted.id ORDER BY wanted.id"
+			query = "SELECT wanted.id,(a.id IS NOT NULL AND a.activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id)),COALESCE(c.mode,'available'),EXISTS(SELECT 1 FROM phara_presence_review_leases l JOIN phara_presence_review_connection_handles h ON h.lease_id=l.id JOIN phara_web_sessions w ON w.account_id=l.account_id AND w.platform_session_id=l.session_id AND w.platform_session_epoch=l.session_epoch WHERE l.account_id=wanted.id AND l.incarnation=$2::uuid AND l.confirmed_at<=$3 AND l.expires_at>$3 AND w.expires_at>$3),EXISTS(SELECT 1 FROM phara_presence_review_leases l JOIN phara_web_sessions w ON w.account_id=l.account_id AND w.platform_session_id=l.session_id AND w.platform_session_epoch=l.session_epoch WHERE l.account_id=wanted.id AND l.incarnation=$2::uuid AND l.expires_at>$3 AND w.expires_at>$3 AND (l.confirmed_at>$3 OR NOT EXISTS(SELECT 1 FROM phara_presence_review_connection_handles h WHERE h.lease_id=l.id))),EXISTS(SELECT 1 FROM phara_presence_review_activity x WHERE x.account_id=wanted.id AND x.incarnation=$2::uuid AND x.last_activity<=$3 AND x.last_activity>$3::timestamptz-interval '5 minutes') FROM unnest($1::bigint[]) wanted(id) LEFT JOIN phara_accounts a ON a.id=wanted.id LEFT JOIN phara_presence_review_choices c ON c.account_id=wanted.id ORDER BY wanted.id"
 			args = append(args, inc, now)
 		}
 		rows, e = tx.Query(ctx, query, args...)
@@ -119,7 +119,7 @@ func (s *Service) channelMentionAudienceReview(parent context.Context, requestKe
 			} else if here {
 				if !live && !unboundLive {
 					status = string(presence.Offline)
-				} else if !live && unboundLive || mode != presence.Available && mode != presence.ManualAway && mode != presence.DoNotDisturb {
+				} else if unboundLive || mode != presence.Available && mode != presence.ManualAway && mode != presence.DoNotDisturb {
 					rows.Close()
 					return presence.ErrProjection
 				}

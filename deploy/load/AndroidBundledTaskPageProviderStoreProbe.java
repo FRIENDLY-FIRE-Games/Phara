@@ -139,11 +139,13 @@ public final class TaskPageProviderStoreProbe extends Instrumentation {
         android.util.Log.i("PharaCacheFixture","PASS actual process restart encrypted records, tamper and cross-profile ciphertext denied, stale write and exact namespace key/file removal");
     }
     private static LibraryPageRepresentation.Scope libraryScope(String origin,String profile,int lane){
-        LibraryPageRepresentation.Lane mode=lane==4?LibraryPageRepresentation.Lane.TREE:lane==5?LibraryPageRepresentation.Lane.EDITABLE:LibraryPageRepresentation.Lane.SELECTION;
-        String suffix=new String[]{"","&folder=2","&document=3","&document=3&version=2","&document=3","&document=3"}[lane];
+        LibraryPageRepresentation.Lane mode=lane==4?LibraryPageRepresentation.Lane.TREE:lane==5?LibraryPageRepresentation.Lane.EDITABLE:lane==6?LibraryPageRepresentation.Lane.BOARD:LibraryPageRepresentation.Lane.SELECTION;
+        String suffix=new String[]{"","&folder=2","&document=3","&document=3&version=2","&document=3","&document=3",""}[lane];
         return new LibraryPageRepresentation.Scope(origin,SCOPE,profile,7,7,LibraryPageRepresentation.selection(origin,TAB,7,origin+"/?space=7&nativeInstance="+TAB+suffix,mode));
     }
     private static byte[] libraryBody(int lane){
+        if(lane==6){String b="{\"id\":\""+SCOPE+"\",\"spaceId\":7,\"schema\":1,\"generation\":1,\"revision\":2}";
+            return ("{\"snapshot\":{\"board\":"+b+",\"access\":{\"canComment\":true,\"canEdit\":false},\"objects\":[{\"id\":\""+TAB+"\",\"boardId\":\""+SCOPE+"\",\"kind\":\"sticky\",\"revision\":1,\"geometry\":{\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"rotation\":0}}]},\"labels\":{\"board\":"+b+",\"kind\":\"labels\",\"labels\":[{\"objectId\":\""+TAB+"\",\"label\":\"Synthetic private board\",\"color\":\"sand\"}],\"lines\":[]},\"lines\":{\"board\":"+b+",\"kind\":\"lines\",\"labels\":[],\"lines\":[]}}").getBytes(StandardCharsets.UTF_8);}
         String[] bodies={
             "{\"folder\":null,\"folders\":[{\"id\":2,\"parentId\":null,\"name\":\"Synthetic folder\"}],\"documents\":[]}",
             "{\"folder\":{\"id\":2,\"parentId\":null,\"name\":\"Synthetic folder\"},\"folders\":[],\"documents\":[{\"id\":3,\"title\":\"Synthetic private document\",\"published\":true}]}",
@@ -161,7 +163,7 @@ public final class TaskPageProviderStoreProbe extends Instrumentation {
     private static void librarySame(AndroidLibraryPageStore store,LibraryPageRepresentation.Scope s,int lane)throws Exception{LibraryPageRepresentation.Record r=store.read(s);require(r!=null&&Arrays.equals(r.body,libraryBody(lane))&&LibraryPageRepresentation.exact(s,r,new AndroidLibraryPageValidator()));r.clear();}
     private void libraryPrepare(Context c)throws Exception{
         AndroidLibraryPageStore store=new AndroidLibraryPageStore(c);AndroidLibraryPageValidator validator=new AndroidLibraryPageValidator();
-        for(int i=0;i<6;i++){
+        for(int i=0;i<7;i++){
             LibraryPageRepresentation.Scope s=libraryScope(ORIGIN,P1,i);require(store.read(s)==null&&!keys().containsAlias(libraryAlias(s)));LibraryPageRepresentation.Record r=libraryRecord(s,i);
             require(LibraryPageRepresentation.exact(s,r,validator)&&store.write(s,r,()->{}));
             byte[] raw=Files.readAllBytes(libraryFile(c,s).toPath());require(!contains(raw,r.body)&&!contains(raw,"Synthetic".getBytes(StandardCharsets.UTF_8)));
@@ -173,15 +175,19 @@ public final class TaskPageProviderStoreProbe extends Instrumentation {
         require(!validator.valid(new String(libraryBody(5),StandardCharsets.UTF_8).replace("\"baseVersion\":2","\"baseVersion\":1").getBytes(StandardCharsets.UTF_8),a.selection));
         require(!validator.valid(new String(libraryBody(5),StandardCharsets.UTF_8).replace("\"manual\"","\"collaborative\"").getBytes(StandardCharsets.UTF_8),a.selection));
         android.util.Log.i("PharaCacheFixture","PASS actual library AndroidKeyStore six fixed DTOs/namespace, saved manual draft checks, profile isolation, opaque encryption and fresh nonce");
+        LibraryPageRepresentation.Scope br=libraryScope(ORIGIN,P1,6);
+        require(!validator.valid(new String(libraryBody(6),StandardCharsets.UTF_8).replace("\"kind\":\"labels\"","\"kind\":\"labels\",\"nextAfter\":\""+TAB+"\"").getBytes(StandardCharsets.UTF_8),br.selection));
+        android.util.Log.i("PharaCacheFixture","PASS actual bounded Board complete DTO encrypted record, no partial scene");
     }
     private void libraryRestart(Context c)throws Exception{
-        AndroidLibraryPageStore store=new AndroidLibraryPageStore(c);for(int i=0;i<6;i++)librarySame(store,libraryScope(ORIGIN,P1,i),i);
+        AndroidLibraryPageStore store=new AndroidLibraryPageStore(c);for(int i=0;i<7;i++)librarySame(store,libraryScope(ORIGIN,P1,i),i);
         LibraryPageRepresentation.Scope a=libraryScope(ORIGIN,P1,5),b=libraryScope(ORIGIN,P2,5);librarySame(store,b,5);
         byte[] original=Files.readAllBytes(libraryFile(c,a).toPath()),altered=original.clone();altered[altered.length-1]^=1;Files.write(libraryFile(c,a).toPath(),altered);require(store.read(a)==null);librarySame(store,b,5);Files.write(libraryFile(c,a).toPath(),original);librarySame(store,a,5);
         byte[] bOriginal=Files.readAllBytes(libraryFile(c,b).toPath());Files.write(libraryFile(c,b).toPath(),original);require(store.read(b)==null);Files.write(libraryFile(c,b).toPath(),bOriginal);librarySame(store,b,5);
         store.remove(a);require(!keys().containsAlias(libraryAlias(a))&&store.read(a)==null&&!libraryFile(c,a).exists());librarySame(store,b,5);
-        require(store.invalidateAll());for(int i=0;i<6;i++){LibraryPageRepresentation.Scope v=libraryScope(ORIGIN,P1,i);require(!keys().containsAlias(libraryAlias(v))&&store.read(v)==null&&!libraryFile(c,v).exists());}require(!keys().containsAlias(libraryAlias(b))&&store.read(b)==null&&!libraryFile(c,b).exists());
+        require(store.invalidateAll());for(int i=0;i<7;i++){LibraryPageRepresentation.Scope v=libraryScope(ORIGIN,P1,i);require(!keys().containsAlias(libraryAlias(v))&&store.read(v)==null&&!libraryFile(c,v).exists());}require(!keys().containsAlias(libraryAlias(b))&&store.read(b)==null&&!libraryFile(c,b).exists());
         android.util.Log.i("PharaCacheFixture","PASS actual library process-restart DTOs, tamper/cross-profile denial, exact namespace key/file removal and purge");
+        android.util.Log.i("PharaCacheFixture","PASS actual bounded Board process-restart DTO and exact namespace purge");
     }
     private static byte[] detailBody(){return ("{\"id\":3,\"number\":\"FIX-3\",\"title\":\"Synthetic detached detail\",\"statusId\":1,\"status\":\"Open\",\"completed\":false,\"version\":1,\"assigneeId\":null,\"assigneeEmail\":null,\"archived\":false,\"kind\":\"task\",\"parentId\":null,\"assignedToMe\":false,\"createdByMe\":true,\"watching\":false,\"watchingManually\":false,\"dueDate\":null,\"overdue\":false,\"assigneePerson\":null,"+
         "\"description\":\"Synthetic scalar description\",\"documents\":[{\"documentId\":2,\"title\":\"Synthetic linked document\"}],\"parent\":null,\"children\":[],\"blockers\":[],\"dependents\":[],\"notificationsMuted\":false,\"dateValues\":[],\"textValues\":[],\"numberValues\":[],\"checkboxValues\":[],\"listValues\":[],\"employeeValues\":[],\"descriptionMentions\":[],\"statuses\":[{\"id\":1,\"name\":\"Open\",\"start\":true,\"completed\":false}],\"history\":[{\"version\":1,\"title\":\"Fixture\",\"statusId\":1,\"status\":\"Open\",\"author\":\"Fixture\",\"authorPerson\":null,\"createdAt\":\"2027-01-02T00:00:00Z\",\"assigneeEmail\":null,\"descriptionChange\":{\"from\":\"\",\"to\":\"Synthetic scalar description\"}}],\"assignees\":[],\"attachments\":[{\"id\":1,\"name\":\"test.txt\",\"size\":10,\"preview\":false}],\"attachmentMaxBytes\":1048576}").getBytes(StandardCharsets.UTF_8);}

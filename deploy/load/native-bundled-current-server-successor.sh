@@ -5,12 +5,21 @@
 set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$PHARA_MODE1_CURRENT_FIXTURE" == 1 && "$PHARA_BUNDLED_UI" == 1 && "$PHARA_MODE1_EXPECT_DELTA" == 1 && "$#" == 1 ]]
 case "$1" in windows|android) export PHARA_MODE1_PLATFORM="$1";; *) exit 2;; esac
+export PHARA_MODE1_EXPECT_DISCUSSIONS=${PHARA_MODE1_EXPECT_DISCUSSIONS:-0}
+case "$PHARA_MODE1_EXPECT_DISCUSSIONS" in 0) ;; 1) [[ "$PHARA_MODE1_PLATFORM" == windows ]];; *) exit 2;; esac
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 server=$(realpath "$root/server-under-test")
-pin=$(node "$root/clients/release/native-bundled-server-successor.cjs")
+pin=$(node "$root/clients/release/native-bundled-fixture-server.cjs")
 field(){ jq -er --arg key "$1" '.[$key]' <<< "$pin"; }
 source=$(field source);tree=$(field tree);config=$(field appConfigID);manifest=$(field appManifestID)
 [[ "$server" == "$root/server-under-test" && "$(git -C "$server" rev-parse HEAD)" == "$source" && "$(git -C "$server" rev-parse HEAD^{tree})" == "$tree" ]]
+if [[ "$PHARA_MODE1_EXPECT_DISCUSSIONS" == 1 ]]; then
+  # Do not let the already proven historical server or a build-only image
+  # stand in for the future actual deployed discussion-capable successor.
+  [[ "$source" != ed4625f7241087312dcc606db9f1a3a976e0e2609631652a67f87aba6f217d8d ]]
+  git -C "$root" merge-base --is-ancestor 25afbee8b8857799d5952983700ec1c7559c80d709dbc642e17c6fbd8ddde9bd "$source"
+  test -f "$server/internal/messenger/discussion_page_cache.go"
+fi
 image=$(docker image inspect --format '{{.Id}}' phara:ci)
 [[ "$image" == "$config" || "$image" == "$manifest" ]]
 cd "$server"
@@ -98,18 +107,53 @@ fixture_env=(env HOME="$extra/home" NODE_EXTRA_CA_CERTS="$extra/ca.pem" NODE_OPT
 run_phase(){ local phase="$1";if [[ "$PHARA_MODE1_PLATFORM" == windows ]];then
     timeout 45s "${fixture_env[@]}" node "$PHARA_MODE1_ROOT/clients/desktop/bundled-current-server-compat.cjs" "$phase"
     timeout 75s "${fixture_env[@]}" node "$PHARA_MODE1_ROOT/clients/desktop/bundled-successor-grouped-compat.cjs" "$phase"
+    if [[ "$PHARA_MODE1_EXPECT_DISCUSSIONS" == 1 ]];then run_discussions "$phase";fi
   else
     local seconds=600;if [[ "$phase" == initial ]];then seconds=1200;fi;timeout --signal=TERM --kill-after=5s "$seconds" "${fixture_env[@]}" bash "$PHARA_MODE1_ROOT/deploy/load/android-bundled-successor-runner.sh" "$phase"
   fi; }
 if [[ "$PHARA_MODE1_PLATFORM" == windows ]];then timeout --signal=TERM --kill-after=5s 160s "${fixture_env[@]}" xvfb-run -a node "$PHARA_MODE1_ROOT/clients/desktop/bundled-current-server-compat.cjs" ui;fi
+run_discussions(){ timeout 75s "${fixture_env[@]}" node "$PHARA_MODE1_ROOT/deploy/load/windows-discussion-successor-compat.cjs" "$1"; }
+if [[ "$PHARA_MODE1_EXPECT_DISCUSSIONS" == 1 ]];then
+  # The actual server begins default-off; no renderer or migration enables it.
+  [[ $("${remote[@]}" -s -o /dev/null -w '%{http_code}' -b "__Host-phara_session=$token" -H "X-Phara-Account: $account" "$origin/api/messenger/v1/discussions?unread=0&offset=0") == 404 ]]
+  run_discussions off
+  [[ "$PHARA_MESSENGER_DISCUSSIONS_ENABLED" == false ]]
+  # Enable only this already-disposable hosted Compose Messenger after the
+  # exact M013 schema check above. All optional delivery controls remain off.
+  export PHARA_MESSENGER_DISCUSSIONS_ENABLED=true
+  "${overlay[@]}" up -d --force-recreate --no-deps --wait --wait-timeout 90 messenger
+  discussion_ready=0
+  for _ in $(seq 1 30);do
+    if "${remote[@]}" -fsS -b "__Host-phara_session=$token" "$origin/api/messenger/v1/session" | jq -e --argjson account "$account" '.accountId==$account and (.capabilities|index("discussions-review-v1")!=null)' >/dev/null;then discussion_ready=1;break;fi
+    sleep 1
+  done
+  [[ "$discussion_ready" == 1 && $(writer "SELECT max(version) FROM messenger_schema_migrations") == 13 ]]
+  owner "UPDATE phara_account_profiles SET display_name=CASE account_id WHEN $account THEN 'Synthetic discussion participant' ELSE 'Synthetic discussion author' END WHERE account_id IN ($account,$operator)" >/dev/null
+  # Separate private channel: do not perturb the established public channel
+  # history/delta/receipt fixture. Follow is automatically created by reader reply.
+  discussionChannel=$(api "$editorToken" "$operator" POST /channels '{"name":"Synthetic private discussion fixture","description":"","emoji":"","kind":"text","visibility":"private"}' | jq -er .id)
+  [[ "$discussionChannel" =~ ^[a-f0-9-]{36}$ && "$discussionChannel" != "$channel" ]]
+  api "$editorToken" "$operator" PUT "/channels/$discussionChannel/members/$account" '{}' >/dev/null
+  discussion_send(){ local who="$1" user="$2" label="$3" thread="${4:-}" mid;mid=$(node -p 'require("node:crypto").randomUUID()');api "$who" "$user" POST "/channels/$discussionChannel/messages" "$(jq -nc --arg id "$mid" --arg label "$label" --arg thread "$thread" '{clientMessageId:$id,schemaVersion:1,body:{type:"doc",content:[{type:"paragraph",content:[{type:"text",text:$label}]}]}} + (if $thread=="" then {} else {threadRootId:$thread} end)')" | jq -er .message.id; }
+  discussionRoot=$(discussion_send "$editorToken" "$operator" 'Synthetic followed discussion root')
+  [[ "$discussionRoot" =~ ^[a-f0-9-]{36}$ ]]
+  [[ $(discussion_send "$token" "$account" 'Synthetic reader reply' "$discussionRoot") =~ ^[a-f0-9-]{36}$ ]]
+  [[ $(discussion_send "$editorToken" "$operator" 'Synthetic author reply' "$discussionRoot") =~ ^[a-f0-9-]{36}$ ]]
+  export PHARA_MODE1_DISCUSSION_CHANNEL="$discussionChannel" PHARA_MODE1_DISCUSSION_ROOT="$discussionRoot"
+fi
 for phase in initial restart;do run_phase "$phase";done
 owner "UPDATE phara_tasks SET title='Synthetic changed cache task',version=2 WHERE id=$task; INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id,created_at) VALUES($task,2,'Synthetic changed cache task',$status,'Todo',$operator,clock_timestamp()); UPDATE phara_folders SET name='Synthetic cached folder updated' WHERE id=$folder; INSERT INTO phara_document_versions(document_id,version,title,body,author_id) VALUES($document,2,'Synthetic cached document updated','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic cached document updated\"}]}]}',$operator); UPDATE phara_documents SET version=2 WHERE id=$document; UPDATE phara_task_notifications SET read_at=clock_timestamp() WHERE account_id=$account; UPDATE phara_navigation_preferences SET visible_tabs=ARRAY['overview','tasks'] WHERE account_id=$account;" >/dev/null
 newMessage=$(send_message 'Synthetic new cache message');[[ "$newMessage" =~ ^[a-f0-9-]{36}$ ]];export PHARA_MODE1_NEW_MESSAGE="$newMessage"
+if [[ "$PHARA_MODE1_EXPECT_DISCUSSIONS" == 1 ]];then
+  [[ $(discussion_send "$editorToken" "$operator" 'Synthetic author new reply' "$discussionRoot") =~ ^[a-f0-9-]{36}$ ]]
+fi
 run_phase changed
 api "$editorToken" "$operator" DELETE "/channels/$channel/members/$account" >/dev/null
+if [[ "$PHARA_MODE1_EXPECT_DISCUSSIONS" == 1 ]];then api "$editorToken" "$operator" DELETE "/channels/$discussionChannel/members/$account" >/dev/null;fi
 owner "DELETE FROM phara_team_members WHERE team_id=$team AND account_id=$account" >/dev/null
 run_phase revoked
 owner "DELETE FROM phara_web_sessions WHERE token_hash IN (decode('$digest','hex'),decode('$editorDigest','hex'))" >/dev/null
+if [[ "$PHARA_MODE1_EXPECT_DISCUSSIONS" == 1 ]];then run_discussions session-revoked;fi
 unset PHARA_MODE1_TOKEN PHARA_MODE1_EDITOR_TOKEN PHARA_MODE1_TEST_KEY
 echo 'PASS actual official successor 74/13 backend, grouped authorized cache APIs, restart, delta and revoke'
 '''

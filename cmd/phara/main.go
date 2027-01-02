@@ -163,6 +163,7 @@ func run(ctx context.Context, args []string) error {
 	stopWorkspaceAlerts,e:=configureOrdinaryWorkspaceAlerts(ctx,accounts);if e!=nil{return e};defer stopWorkspaceAlerts()
 	stopFenceDelivery,e:=startOrdinaryQuietFenceDelivery(ctx,accounts);if e!=nil{return e};defer stopFenceDelivery()
 	stopMentionOwner,e:=startOrdinaryMentionOwner(ctx,accounts);if e!=nil{return e};defer stopMentionOwner()
+	stopMentionSource,e:=startOrdinaryMentionAudienceSource(ctx,accounts);if e!=nil{return e};defer stopMentionSource()
 	if e=accounts.ConfigureOrdinaryWorkspaceQuietControl(envOr("PHARA_WORKSPACE_QUIET_CONTROL_ENABLED","0"));e!=nil{return e}
 	ctx,cancelPresenceRuntime:=context.WithCancel(ctx);defer cancelPresenceRuntime()
 	stopPresencePrivate,e:=startOrdinaryPresencePrivate(ctx,accounts,cancelPresenceRuntime);if e!=nil{return e};defer stopPresencePrivate()

@@ -589,7 +589,7 @@ public final class MainActivity extends Activity {
         try{
             JSONObject request=new JSONObject(data);String id=request.optString("id");
             if(request.length()!=2||!LibraryPageRepresentation.uuid(id))return;
-            String action=request.optString("action");LibraryPageRepresentation.Lane lane="read".equals(action)?LibraryPageRepresentation.Lane.SELECTION:"readTree".equals(action)?LibraryPageRepresentation.Lane.TREE:"readEditable".equals(action)?LibraryPageRepresentation.Lane.EDITABLE:null;if(lane==null)return;
+            String action=request.optString("action");LibraryPageRepresentation.Lane lane="read".equals(action)?LibraryPageRepresentation.Lane.SELECTION:"readTree".equals(action)?LibraryPageRepresentation.Lane.TREE:"readEditable".equals(action)?LibraryPageRepresentation.Lane.EDITABLE:"readBoard".equals(action)?LibraryPageRepresentation.Lane.BOARD:null;if(lane==null)return;
             PendingLibraryPage pending=new PendingLibraryPage(item,reply,id,lane);pendingLibraryPage=pending;
             libraryPageExecutor.execute(()->{
                 LibraryPageLiveBroker.Result result=null;
