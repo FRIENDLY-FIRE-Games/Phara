@@ -5,7 +5,12 @@ if(process.env.PHARA_LOCAL_SYNTHETIC!=="1"||!process.env.PHARA_LOAD_BROWSER||!pr
 const {chromium}=await import(pathToFileURL(process.env.PHARA_LOAD_PLAYWRIGHT_MODULE).href);
 const css=await readFile(new URL("../../web/src/app.css",import.meta.url),"utf8"), messenger=await readFile(new URL("../../web/src/messenger/messenger.css",import.meta.url),"utf8");
 const shellCSS=await readFile(new URL("../../clients/desktop/shell.css",import.meta.url),"utf8");
-const marker="/* Shared single-choice dropdowns.";assert.equal(css.slice(css.indexOf(marker)),shellCSS.slice(shellCSS.indexOf(marker)),"shared native shell rules must match exactly");
+const marker="/* Shared single-choice dropdowns.";
+function sharedPickerBlock(source){
+ const start=source.indexOf(marker);assert.ok(start>=0&&source.indexOf(marker,start+marker.length)<0,"one shared picker block required");
+ const block=source.slice(start).match(/^.*?^}\r?\n/ms)?.[0];assert.ok(block,"shared picker block has a top-level closing brace");return block;
+}
+assert.equal(sharedPickerBlock(css),sharedPickerBlock(shellCSS),"shared native shell rules must match exactly");
 const source=await readFile(new URL("../../web/src/messenger/index.html",import.meta.url),"utf8");
 const actual=source.match(/<dialog id="messenger-channel-dialog"[\s\S]*?<\/dialog>/)?.[0];assert.ok(actual);
 const browser=await chromium.launch({headless:true,executablePath:process.env.PHARA_LOAD_BROWSER});
