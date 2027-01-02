@@ -6,7 +6,7 @@ const PACKAGE_STEP="Verify exact installed bundled Android package, profile prov
 const COMPAT_STEP="Verify selected bundled Android renderer against actual backend, authenticated restart 304 and revoke";
 // No historical mode0 provider, Windows run or test fixture can fill these.
 // Pin only after reviewing exact completed same-repository jobs with real evidence.
-const REVIEW_PIN=Object.freeze({"attempt":1,"branch":"dev-check/android-bundled-board-package-d989","head":"a263d063cb13f67baaf906f764fdb7c8eaf0992eeef9f59c8683895f255d7fdb","mode":"1","path":".github/workflows/native-android-bundled-package-review.yml","platform":"android","reviewed":"d989e0e113542c5d21bbdda0e2f3a493c2dbea39a7c3e96c28eef56921b1274d","run":53274617340,"tree":"ead980b8bc8513a39dd4ef308c9c47c55aaf318e18ff384457a2a85fba0ee70e"}),COMPATIBILITY_PIN=Object.freeze({"attempt":1,"branch":"dev-check/native-android-bundled-board-d989","head":"b2c36172a14ed5cfaf9ede61bf2102baec0100c238a0e220f71ecbcb97aca9b3","mode":"1","path":".github/workflows/native-android-bundled-current-server-successor.yml","platform":"android","reviewed":"d989e0e113542c5d21bbdda0e2f3a493c2dbea39a7c3e96c28eef56921b1274d","run":53276700563,"server":"d989e0e113542c5d21bbdda0e2f3a493c2dbea39a7c3e96c28eef56921b1274d","tree":"bf28d5789612b352a9c00d9ca61afa2d63047280aa2994f465b850ec8265b541"});
+const REVIEW_PIN=Object.freeze({"attempt":1,"branch":"dev-check/android-bundled-calendar-package-e852","head":"b1e4cc8b5daa926e36abf2eea161a3466799cc85cd1a4f071c5051d157ca25cf","mode":"1","path":".github/workflows/native-android-bundled-calendar-package-review.yml","platform":"android","reviewed":"e85295970c0d34a220490d79a7c5c095db6e0d48109a014a2304857c4b26b532","run":53286659593,"tree":"171498f67549334c95480eef7fc28243cc5e197cd8c75b47503f8027864cb565"}),COMPATIBILITY_PIN=null;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 function need(value,reason){if(!value)throw Error("Bundled Android admission refused: "+reason);}
 function common(p){return p&&p.platform==="android"&&p.mode==="1"&&SHA.test(p.reviewed)&&SHA.test(p.head)&&SHA.test(p.tree)&&positive(p.run)&&positive(p.attempt)&&p.attempt<100&&typeof p.branch==="string"&&p.branch.startsWith("dev-check/");}
@@ -16,19 +16,19 @@ function actual(p,io,job,steps){
 }
 function review(i,io,pin=REVIEW_PIN,serverPin=SERVER){
  need(i.repo===REPO&&i.repoId===String(REPO_ID)&&i.platform==="android"&&i.mode==="1"&&SHA.test(i.source)&&i.event==="workflow_dispatch"&&i.explicitNativeOnly===true,"explicit Android mode1 required");
- need(common(pin)&&pin.path===".github/workflows/native-android-bundled-package-review.yml","actual installed bundled package run not yet registered");
+ need(common(pin)&&pin.path===".github/workflows/native-android-bundled-calendar-package-review.yml","actual installed bundled package run not yet registered");
  need(io.main()===i.source&&io.head()===i.source,"current main");
  const c=io.commit(i.source);need(c.sha===i.source&&c.verification?.verified===true&&c.verification.reason==="valid","verified main");
  const server=S.verifyActualDeployment(i,io,serverPin);need(io.ancestor(pin.reviewed,pin.head)&&io.ancestor(pin.reviewed,i.source)&&io.tree(pin.head)===pin.tree&&io.exactInputsMatch(pin.reviewed,pin.head,PACKAGE_PATHS)&&io.exactInputsMatch(pin.reviewed,i.source,PACKAGE_PATHS),"exact package input drift");
- need(actual(pin,io,"android-bundled-package",["Exact SDK36 and pinned Gradle","Build and sign exact bundled package and separate instrumentation",PACKAGE_STEP]),"actual exact signed Android package/restart proof absent");
+ need(actual(pin,io,"android-bundled-package",["Exact SDK36 and pinned Gradle","Build and sign exact bundled package and separate instrumentation",PACKAGE_STEP,"Verify Calendar online-only and no offline bridge in exact installed package"]),"actual exact signed Android package/restart proof absent");
  const evidence={source:i.source,server:server.source,mode:"1",platform:"android",actualDeployRun:server.deployRun,deployAttempt:server.attempt,officialArtifactSHA256:server.artifactSHA256,priorObservationSHA256:server.observationSHA256,reviewedNativeTree:pin.tree,nativeTestRun:pin.run};
  return {evidence,digest:createHash("sha256").update(JSON.stringify(evidence)).digest("hex"),publicationAllowed:false};
 }
 function compatibility(i,io,pin=COMPATIBILITY_PIN,reviewPin=REVIEW_PIN,serverPin=SERVER){
  const server=S.requireServer(serverPin);
- need(i.platform==="android"&&i.mode==="1"&&common(reviewPin)&&common(pin)&&pin.reviewed===reviewPin.reviewed&&pin.server===server.source&&pin.path===".github/workflows/native-android-bundled-current-server-successor.yml","actual bundled Android backend compatibility not yet registered");
+ need(i.platform==="android"&&i.mode==="1"&&common(reviewPin)&&common(pin)&&pin.reviewed===reviewPin.reviewed&&pin.server===server.source&&pin.path===".github/workflows/native-android-bundled-calendar-current-server.yml"&&pin.branch==="dev-check/native-android-bundled-calendar-e852","actual bundled Android backend compatibility not yet registered");
  need(io.tree(pin.head)===pin.tree&&io.ancestor(server.source,pin.head)&&io.ancestor(pin.reviewed,pin.head)&&io.exactInputsMatch(pin.reviewed,pin.head,PACKAGE_PATHS),"backend fixture package drift");
- need(actual(pin,io,"android-bundled-current-server",["Actual deployed successor 74/13 artifact with exact bundled Android inputs",COMPAT_STEP]),"actual backend/renderer/restart proof absent");
+ need(actual(pin,io,"android-bundled-calendar-current-server",["Actual deployed Calendar 75/13 artifact with exact bundled Android inputs",COMPAT_STEP,"Verify selected Calendar ordinary online and old account isolation"]),"actual backend/renderer/restart proof absent");
  return pin.run;
 }
 module.exports={SERVER,PACKAGE_PATHS,PACKAGE_STEP,COMPAT_STEP,REVIEW_PIN,COMPATIBILITY_PIN,review,compatibility};
