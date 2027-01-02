@@ -1,7 +1,7 @@
 name: Dev check - exact grouped successor and actual installed Android bundled cache
 on:
   push:
-    branches: [dev-check/native-android-bundled-current-server-successor]
+    branches: [dev-check/native-android-bundled-discussion-a4313]
 permissions:
   contents: read
   actions: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   android-bundled-current-server:
-    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-android-bundled-current-server-successor'
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-android-bundled-discussion-a4313'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     env:
