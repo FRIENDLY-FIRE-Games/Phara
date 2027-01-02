@@ -7,7 +7,7 @@ ROOT=pathlib.Path('/opt/phara');LIVE='e18d3d6276430d857f4da5ea544a117c699c8311bf
 # not authority for the grouped new cache APIs. Fill this exact source/image/
 # marker pin only from the actual successful successor deploy and observation.
 # Mirrors must use the same protected source; no input supplies these values.
-BUNDLED_SUCCESSOR=None
+BUNDLED_SUCCESSOR={"image":"sha256:69876e88fc3d128a3922038397c6096d5da3c0c1becf29519905d1e58f2ca39a","markers":{"presence":"e7a7bb1e27e90de9f075a649f0ed83e97d4594283945f1b5faee59f793a20a9e","voice":"d08161025c419e0550cabe74b3e2de694a41bf210d6a98d3e770352a4cab55a4"},"source":"ed4625f7241087312dcc606db9f1a3a976e0e2609631652a67f87aba6f217d8d"}
 HISTORICAL_BUNDLED_LIVE='9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c'
 BUNDLED_PAIR={'workspace':74,'messenger':13}
 class Refused(ValueError):pass

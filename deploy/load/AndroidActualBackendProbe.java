@@ -25,13 +25,13 @@ import javax.crypto.SecretKey;
 public final class AndroidActualBackendProbe extends Instrumentation {
     private static final String ORIGIN="https://localhost:19443",WRONG="https://localhost:19444";
     private static final String WTAB="11111111-1111-4111-8111-111111111111",MTAB="22222222-2222-4222-8222-222222222222";
-    private Bundle args;private String stage="start";private Activity activity;private WebView view;private String readerRegistry;
+    private Bundle args;private String stage="start",detail="none",portObservation="none",revokeProof="";private Activity activity;private WebView view;private String readerRegistry;
     private static void need(boolean b){if(!b)throw new IllegalStateException("actual-backend-fixture");}
     @Override public void onCreate(Bundle a){super.onCreate(a);args=a;start();}
     @Override public void onStart(){
         Bundle out=new Bundle();
-        try{run();out.putString("stream","\nPASS actual installed Android bundled selected renderer backend phase="+args.getString("phase")+"\n");finish(Activity.RESULT_OK,out);}
-        catch(Throwable e){out.putString("stream","\nANDROID_ACTUAL_BACKEND_FAILED stage="+stage+" class="+e.getClass().getSimpleName()+"\n");finish(Activity.RESULT_CANCELED,out);}
+        try{run();out.putString("stream","\nPASS actual installed Android bundled selected renderer backend phase="+args.getString("phase")+"\n"+revokeProof);finish(Activity.RESULT_OK,out);}
+        catch(Throwable e){out.putString("stream","\nANDROID_ACTUAL_BACKEND_FAILED phase="+args.getString("phase")+" stage="+stage+" detail="+detail+" class="+e.getClass().getSimpleName()+"\n");finish(Activity.RESULT_CANCELED,out);}
     }
     private static WebView search(View root){
         if(root instanceof WebView&&root.isShown())return (WebView)root;
@@ -60,19 +60,19 @@ public final class AndroidActualBackendProbe extends Instrumentation {
         String id=UUID.randomUUID().toString();
         String boot="(()=>{const p=window["+JSONObject.quote(port)+"];if(!p||p.onmessage)return false;window.__pharaFixtureResult=null;"
             +"const id="+JSONObject.quote(id)+";const handler=e=>{try{const r=JSON.parse(e.data);if(r.id!==id)return;window.__pharaFixtureResult=JSON.stringify(r);if(p.onmessage===handler)p.onmessage=null;}catch{} };window.__pharaFixtureHandler=handler;p.onmessage=handler;p.postMessage(JSON.stringify({action:"+JSONObject.quote(action)+",id}));return true;})()";
-        if(!Boolean.TRUE.equals(eval(boot)))return null;
+        if(!Boolean.TRUE.equals(eval(boot))){portObservation="absent-or-busy";return null;}
         for(int i=0;i<100;i++){
-            Object v=eval("window.__pharaFixtureResult");if(v instanceof String){JSONObject o=new JSONObject((String)v);need(id.equals(o.getString("id")));return o;}pause();
+            Object v=eval("window.__pharaFixtureResult");if(v instanceof String){JSONObject o=new JSONObject((String)v);need(id.equals(o.getString("id")));portObservation="correlated";return o;}pause();
         }
         // Separate test driver callback only; do not touch the renderer's native app handler.
-        eval("(()=>{const p=window["+JSONObject.quote(port)+"];if(p&&p.onmessage===window.__pharaFixtureHandler)p.onmessage=null;return true})()");return null;
+        eval("(()=>{const p=window["+JSONObject.quote(port)+"];if(p&&p.onmessage===window.__pharaFixtureHandler)p.onmessage=null;return true})()");portObservation="no-correlated-reply";return null;
     }
     private JSONObject waitPort(String port,boolean deny)throws Exception{return waitPort(port,"read",deny);}
     private JSONObject waitPort(String port,String action,boolean deny)throws Exception{
         for(int i=0;i<8;i++){JSONObject r=readPort(port,action);
-            if(r!=null){Object page=r.opt("page");Object channels=r.opt("channels");boolean actual=(page instanceof JSONObject||channels instanceof JSONArray);if(deny&&!actual)return r;if(!deny&&actual)return r;}
+            if(r!=null){Object page=r.opt("page");Object channels=r.opt("channels");boolean actual=(page instanceof JSONObject||channels instanceof JSONArray);if(deny&&!actual)return r;if(!deny&&actual)return r;portObservation=actual?"unexpected-page":"typed-null";}
             Thread.sleep(500);
-        }throw new IllegalStateException("native result missing");
+        }detail="port-"+portObservation;throw new IllegalStateException("native result missing");
     }
     private void verifyTLS()throws Exception{
         HttpsURLConnection good=(HttpsURLConnection)new URL(ORIGIN+"/api/client-info").openConnection();good.setConnectTimeout(5000);good.setReadTimeout(5000);good.setInstanceFollowRedirects(false);
@@ -109,12 +109,25 @@ public final class AndroidActualBackendProbe extends Instrumentation {
         need(ui(()->{Profile p=WebViewCompat.getProfile(view);CookieManager m=p.getCookieManager();return profile.equals(p.getName())&&("__Host-phara_session="+token).equals(TaskPageCookieProof.current(ORIGIN,m.getCookie(ORIGIN+"/"),CookieManagerCompat.getCookieInfo(m,ORIGIN+"/")));}));
     }
     private void navigate(String url)throws Exception{ui(()->{view.loadUrl(url);return null;});waitPage(url);}
+    // Select through real exposed ordinary controls, never mutate history,
+    // saved renderer state, registry or the current authorization to force a route.
+    private void clickVisible(String selector)throws Exception{
+        String js="(()=>{const b=document.querySelector("+JSONObject.quote(selector)+");if(!b||b.disabled||!b.getClientRects().length||getComputedStyle(b).visibility!=='visible')return false;b.click();return true;})()";
+        for(int i=0;i<200;i++){if(Boolean.TRUE.equals(eval(js)))return;pause();}
+        detail="ordinary-control-not-visible";throw new IllegalStateException("control not available");
+    }
     private void library(String base,String suffix,String action,String route,String scope,boolean restart)throws Exception{
-        stage="selected-library-"+action+"-"+suffix.length();navigate(base+suffix);
-        JSONObject r=waitPort("pharaLibraryPageAndroid",action,false);
-        need(scope.equals(r.getString("serverScope"))&&route.equals(r.getString("route"))&&r.getJSONObject("page")!=null);
-        if(restart)need(r.getBoolean("reused"));
-        if(args.getString("phase").endsWith("changed")){String text=r.getJSONObject("page").toString();if(route.endsWith("/library"))need(text.contains("Synthetic cached folder updated"));if(route.matches(".*/documents/[0-9]+"))need(text.contains("Synthetic cached document updated"));}
+        stage="selected-library-"+action+"-"+suffix.length();detail="navigate";navigate(base+suffix);
+        libraryCurrent(base+suffix,action,route,scope,restart);
+    }
+    private void libraryCurrent(String expected,String action,String route,String scope,boolean restart)throws Exception{
+        detail="current-selected-frame";waitPage(expected);
+        detail="port";portObservation="none";JSONObject r=waitPort("pharaLibraryPageAndroid",action,false);
+        detail="server-scope";need(scope.equals(r.getString("serverScope")));
+        detail="route";need(route.equals(r.getString("route")));need(r.getJSONObject("page")!=null);
+        detail="restart-reuse";if(restart)need(r.getBoolean("reused"));
+        detail="changed-content";if(args.getString("phase").endsWith("changed")){String text=r.getJSONObject("page").toString();if(route.endsWith("/library")||route.contains("/library?folder="))need(text.contains("Synthetic cached folder updated"));if(route.matches(".*/documents/[0-9]+"))need(text.contains("Synthetic cached document updated"));}
+        detail="none";
     }
     private void denied(String route,String token,long account)throws Exception{
         // Independently verify an actual current backend denial using the fixture's real
@@ -124,20 +137,65 @@ public final class AndroidActualBackendProbe extends Instrumentation {
         r.setRequestProperty("Cookie","__Host-phara_session="+token);r.setRequestProperty("X-Phara-Account",Long.toString(account));
         try{int status=r.getResponseCode();need(status==401||status==403||status==404);}finally{r.disconnect();}
     }
-    private void revokedPage(String expected,String port,String deniedRoute,String token,long account)throws Exception{
-        denied(deniedRoute,token,account);
-        // The authorized app may remove the revoked selection. If it retains the
-        // route, require an explicit typed native denial rather than a timeout.
-        boolean checked=false;
-        for(int i=0;i<60;i++){
-            Object state=eval("JSON.stringify({url:location.href,text:(document.body?.innerText||'').includes('Synthetic current cache')||(document.body?.innerText||'').includes('Synthetic changed cache'),ready:document.readyState})");
-            if(state instanceof String){JSONObject got=new JSONObject((String)state);if("complete".equals(got.optString("ready"))&&!got.optBoolean("text")){
+    // Read-only observation of the exact installed host. No private method is
+    // invoked, no field is written, and no fabricated renderer message retires
+    // the lease. Verify the same actual current signed-in native tab and the
+    // same input predicate used by PendingTaskPage/PendingMessengerHistory.
+    private static Object observed(Object target,String name)throws Exception{
+        java.lang.reflect.Field field=target.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(target);
+    }
+    private boolean oldLeaseRetired(boolean workspace,long account,long space,String channel)throws Exception{
+        return ui(()->{
+            Object item=observed(activity,"visible");if(item==null||observed(item,"view")!=view)return false;
+            if(!Boolean.TRUE.equals(observed(item,"alive"))||!Boolean.TRUE.equals(observed(item,"knownContext"))||!Boolean.TRUE.equals(observed(item,"signedIn"))||!Long.valueOf(account).equals(observed(item,"badgeAccountId")))return false;
+            NativeRegistry.Tab tab=(NativeRegistry.Tab)observed(item,"tab");NativeRegistry.Server server=(NativeRegistry.Server)observed(item,"server");
+            String current=view.getUrl();if(!ORIGIN.equals(server.origin)||!tab.id.equals(server.activeTab)||!ServerAddress.sameOrigin(ORIGIN,current))return false;
+            Profile currentProfile=WebViewCompat.getProfile(view);if(!server.profile.equals(currentProfile.getName())||currentProfile.getCookieManager()!=observed(item,"cookies"))return false;
+            if(workspace)return WTAB.equals(tab.id)&&space>0&&tab.spaceId==0&&!TaskPageCookieProof.exactRoute(ORIGIN,tab.id,tab.spaceId,current)&&observed(activity,"pendingTaskPage")==null;
+            return MTAB.equals(tab.id)&&tab.messenger&&!channel.equals(MessengerHistoryCrypto.channel(ORIGIN,tab.id,current))&&observed(activity,"pendingMessengerHistory")==null;
+        });
+    }
+    private boolean oldRecordRemoved(Context c,boolean workspace,String id)throws Exception{
+        need(id!=null&&id.matches("[a-f0-9]{64}"));
+        String prefix=workspace?"phara-task-page-v1-":"phara-messenger-history-v2-";
+        File root=new File(c.getNoBackupFilesDir(),workspace?"task-page-representation-v1":"messenger-history-v2");
+        File record=new File(root,id+(workspace?".pcc":".mhc"));KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        return !ks.containsAlias(prefix+id)&&!record.exists()&&!new File(record.getPath()+".new").exists()&&!new File(record.getPath()+".bak").exists();
+    }
+    private JSONObject revokeDOM()throws Exception{
+        Object state=eval("JSON.stringify({url:location.href,text:/Synthetic (?:current cache|changed cache|new cache message|cached folder|cached document|own saved draft)/.test(document.body?.textContent||''),ready:document.readyState})");
+        return state instanceof String?new JSONObject((String)state):null;
+    }
+    private void revokedPage(Context c,String expected,String port,String deniedRoute,String token,long account,long space,String channel,String oldId)throws Exception{
+        detail="actual-backend-denial";denied(deniedRoute,token,account);
+        boolean workspace=port.equals("pharaTaskPageAndroid"),checked=false,retired=false;int challenges=0;
+        long deadline=SystemClock.elapsedRealtime()+60000;
+        while(SystemClock.elapsedRealtime()<deadline){
+            detail="revoked-dom";JSONObject got=revokeDOM();
+            if(got!=null&&"complete".equals(got.optString("ready"))&&!got.optBoolean("text")){
                 String live=got.getString("url");need(ServerAddress.sameOrigin(ORIGIN,live));
-                if(expected.equals(live)){waitPort(port,true);checked=true;break;}
-                if(!live.contains("space="+args.getString("space"))&&!live.contains("channel="+args.getString("channel"))){checked=true;break;}
-            }}pause();
-        }need(checked);
-        // No stale row rendered or typed native success is accepted.
+                detail="current-native-authority";boolean before=oldLeaseRetired(workspace,account,space,channel);
+                // The old route may still be visible while the native space
+                // authority has already become zero. Challenge the old port
+                // once, then require real lease retirement before and after a
+                // deliberately silent refusal. Never count silence by itself.
+                boolean canChallenge=expected.equals(live)||before&&(workspace||MessengerHistoryCrypto.channel(ORIGIN,MTAB,live)==null);
+                if(canChallenge&&challenges<2){
+                    challenges++;detail="revoked-port-challenge";JSONObject r=readPort(port,"read");
+                    if(r!=null){detail="revoked-port-content";need(r.length()==3&&(workspace?"taskPageResult":"messengerHistoryResult").equals(r.getString("action"))&&r.has("page")&&r.isNull("page"));}
+                    detail="revoked-native-after";boolean after=oldLeaseRetired(workspace,account,space,channel);
+                    if(before&&after&&r==null&&"no-correlated-reply".equals(portObservation)){retired=true;checked=true;break;}
+                    if(r!=null&&(after||oldRecordRemoved(c,workspace,oldId))){retired=after;checked=true;break;}
+                }else if(!canChallenge&&!expected.equals(live)&&before){retired=true;checked=true;break;}
+            }pause();
+        }
+        detail="old-lease-or-record-not-retired";need(checked);
+        detail="post-denial-dom";JSONObject finalDOM=revokeDOM();need(finalDOM!=null&&"complete".equals(finalDOM.optString("ready"))&&!finalDOM.optBoolean("text")&&ServerAddress.sameOrigin(ORIGIN,finalDOM.getString("url")));
+        denied(deniedRoute,token,account);
+        if(retired){detail="retired-native-authority";need(oldLeaseRetired(workspace,account,space,channel));}
+        else{detail="revoked-record-removal";need(oldRecordRemoved(c,workspace,oldId));}
+        revokeProof="PASS actual backend denial, revoked DOM and "+(retired?"old native authority retired":"typed refusal and exact record/key removed")+"; old ciphertext "+(oldRecordRemoved(c,workspace,oldId)?"removed":"retained but not admitted")+"\n";
+        detail="none";
     }
     private JSONObject actualJSON(String route,String token,long account)throws Exception{
         HttpsURLConnection r=(HttpsURLConnection)new URL(ORIGIN+route).openConnection();r.setConnectTimeout(5000);r.setReadTimeout(5000);r.setInstanceFollowRedirects(false);
@@ -163,7 +221,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
         need(scope.equals(grant.getString("serverScope"))&&account==grant.getLong("accountId")&&channel.equals(grant.getString("channelId")));
         MessengerHistoryCrypto.Scope h=new MessengerHistoryCrypto.Scope(ORIGIN,scope,profile,account,channel,grant.getString("membershipProof"));
         byte[] raw=new AndroidMessengerHistoryStore(c).read(h);need((raw!=null)==present);
-        if(raw!=null){try{String text=new String(raw,StandardCharsets.UTF_8);JSONObject record=MessengerHistoryBroker.record(new JSONObject(text),channel);need(record.getJSONArray("messages").length()>0&&!text.contains("receiptToken")&&!text.contains("receiptSummary")&&!text.contains(token));nonexportable("phara-messenger-history-v2-"+h.id());}finally{Arrays.fill(raw,(byte)0);}}
+        if(raw!=null){try{String text=new String(raw,StandardCharsets.UTF_8);JSONObject record=MessengerHistoryBroker.record(new JSONObject(text),channel);need(record.getJSONArray("messages").length()>0&&!text.contains("receiptToken")&&!text.contains("receiptSummary")&&!text.contains(token));nonexportable("phara-messenger-history-v2-"+h.id());need(c.getSharedPreferences("backend-fixture-only",Context.MODE_PRIVATE).edit().putString("history-scope-id",h.id()).commit());}finally{Arrays.fill(raw,(byte)0);}}
         MessengerMemberListCrypto.Scope l=new MessengerMemberListCrypto.Scope(ORIGIN,scope,profile,account);MessengerMemberListCrypto.Record list=new AndroidMessengerMemberListStore(c).read(l);need((list!=null)==present);
         if(list!=null){try{MessengerMemberListBroker.channels(list.raw);nonexportable("phara-messenger-member-list-v1-"+l.id());}finally{Arrays.fill(list.raw,(byte)0);}}
     }
@@ -195,11 +253,13 @@ public final class AndroidActualBackendProbe extends Instrumentation {
         if(revoked){
             checkProfile(server.profile,token);
             if(phase.startsWith("workspace")){
-                revokedPage(expected,"pharaTaskPageAndroid","/api/spaces/"+space+"/tasks?board=1",token,account);
-                stage="revoked-personal-current";JSONObject currentNav=waitPort("pharaWorkspaceNavigationAndroid",false);need(account==currentNav.getLong("accountId")&&serverScope.equals(currentNav.getString("serverScope")));
-                JSONObject currentInbox=waitPort("pharaWorkspaceInboxAndroid",false);need(!currentInbox.getJSONObject("page").toString().contains("Synthetic changed cache task")&&!currentInbox.getJSONObject("page").toString().contains("Synthetic current cache task"));
+                TaskPageRepresentation.Scope old=new TaskPageRepresentation.Scope(ORIGIN,serverScope,server.profile,account,space);
+                revokedPage(c,expected,"pharaTaskPageAndroid","/api/spaces/"+space+"/tasks?board=1",token,account,space,channel,old.id());
+                stage="revoked-personal-current";JSONObject currentNav=waitPort("pharaWorkspaceNavigationAndroid",false);need(account==currentNav.getLong("accountId")&&serverScope.equals(currentNav.getString("serverScope")));JSONArray recent=currentNav.getJSONObject("page").getJSONArray("recentSpaces");for(int i=0;i<recent.length();i++)need(recent.getLong(i)!=space);
+                JSONObject currentInbox=waitPort("pharaWorkspaceInboxAndroid",false);need(account==currentInbox.getLong("accountId")&&serverScope.equals(currentInbox.getString("serverScope")));need(!currentInbox.getJSONObject("page").toString().contains("Synthetic changed cache task")&&!currentInbox.getJSONObject("page").toString().contains("Synthetic current cache task"));
             }else{
-                revokedPage(expected,"pharaMessengerHistoryAndroid","/api/messenger/v1/channels/"+channel+"/cache-access",token,account);
+                String oldId=c.getSharedPreferences("backend-fixture-only",Context.MODE_PRIVATE).getString("history-scope-id",null);
+                revokedPage(c,expected,"pharaMessengerHistoryAndroid","/api/messenger/v1/channels/"+channel+"/cache-access",token,account,space,channel,oldId);
                 stage="revoked-joined-list";JSONObject currentList=waitPort("pharaMessengerMemberListAndroid",false);need(account==currentList.getLong("accountId")&&serverScope.equals(currentList.getString("serverScope")));
                 JSONArray channels=currentList.getJSONArray("channels");for(int i=0;i<channels.length();i++)need(!channel.equals(channels.getJSONObject(i).getString("id")));
             }
@@ -221,9 +281,20 @@ public final class AndroidActualBackendProbe extends Instrumentation {
                 String base=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB,route="/api/spaces/"+space;
                 library(base,"","read",route+"/library",serverScope,restart);
                 library(base,"","readTree",route+"/library/tree?kind=root",serverScope,restart);
-                library(base,"&folder="+folder,"read",route+"/library?folder="+folder,serverScope,restart);
+                // The ordinary boot parser accepts a document deep link, not
+                // a folder-only link. Follow the actual document (which also
+                // loads its parent folder) and close it using the ordinary UI.
                 library(base,"&document="+document,"read",route+"/documents/"+document,serverScope,restart);
+                stage="selected-library-parent-folder";detail="ordinary-close-document";clickVisible("#close-document");
+                libraryCurrent(base+"&folder="+folder,"read",route+"/library?folder="+folder,serverScope,restart);
                 library(base,"&document="+document+"&version="+version,"read",route+"/documents/"+document+"/versions/"+version,serverScope,restart);
+                // Leave the reader's current ordinary tab at the unambiguous
+                // space root before the next process start; encrypted records
+                // remain intact. This is normal UI navigation, not a reset.
+                stage="selected-library-return-root";detail="ordinary-close-document";clickVisible("#close-document");
+                detail="parent-selected";waitPage(base+"&folder="+folder);
+                detail="ordinary-folder-up";clickVisible("#workspace-folder-up");
+                detail="root-selected";waitPage(base);detail="none";
             }else{
                 stage="selected-messenger-history";JSONObject history=waitPort("pharaMessengerHistoryAndroid",false);
                 need(history.getLong("accountId")==account&&serverScope.equals(history.getString("serverScope"))&&channel.equals(history.getString("channelId")));
