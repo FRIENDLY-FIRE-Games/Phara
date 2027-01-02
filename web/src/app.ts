@@ -1,3 +1,4 @@
+import {androidPersonalPagePort,readAndroidPersonalPage} from "./android-personal-page-cache.js";
 import {parsePresenceReviewCapabilities} from "./presence-composition-review.js";
 import {createPresenceChromeReview} from "./presence-chrome-review.js";
 import {createWorkspaceAlertChrome} from "./workspace-alert-chrome.js";
@@ -223,9 +224,10 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
     const fixed=route==="navigation"?"/api/auth/navigation":route;
     const native=(window as Window&{pharaPersonalPageCache?:{readNavigation:()=>Promise<unknown>;readInbox:()=>Promise<unknown>;readUnreadInbox:()=>Promise<unknown>}}).pharaPersonalPageCache;
     const read=native&&(fixed==="/api/auth/navigation"?native.readNavigation:fixed==="/api/content-notifications"?native.readInbox:fixed==="/api/content-notifications?unread=1"?native.readUnreadInbox:undefined);
-    if(read){
+    const android=androidPersonalPagePort(fixed);
+    if(read||android){
       const actor=confirmedAccount,server=notificationServerScope;let result:unknown;
-      try{result=await read();}catch{/* current ordinary route remains available */}
+      try{result=await (read?read():readAndroidPersonalPage(android!,fixed,signal));}catch{/* current ordinary route remains available */}
       if(signal?.aborted)throw new DOMException("Request cancelled","AbortError");
       if(!verifiedSession||epoch!==sessionEpoch||confirmedAccount!==actor||notificationServerScope!==server)throw new APIError(401,"auth",null);
       if(result&&typeof result==="object"){

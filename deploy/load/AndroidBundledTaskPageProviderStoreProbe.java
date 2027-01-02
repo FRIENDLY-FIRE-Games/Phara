@@ -41,6 +41,7 @@ public final class TaskPageProviderStoreProbe extends Instrumentation {
             else throw new IllegalArgumentException("phase");
             MessengerHistoryBrokerFixture.run(c,phase);
             MessengerMemberListBrokerFixture.run(c,phase);
+            WorkspacePersonalPageBrokerFixture.run(c,phase);
             result.putString("stream","\nPASS actual Android cache fixture phase="+phase+" bundled-assets local-only\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable failure){

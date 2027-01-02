@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           npm --prefix web ci --ignore-scripts --no-audit --no-fund
           npm --prefix web run build
-          (cd web && node --test android-task-page-cache.test.mjs android-messenger-history-cache.test.mjs android-messenger-member-list-cache.test.mjs android-library-page-cache.test.mjs)
+          (cd web && node --test android-task-page-cache.test.mjs android-messenger-history-cache.test.mjs android-messenger-member-list-cache.test.mjs android-library-page-cache.test.mjs android-personal-page-cache.test.mjs)
           node web/stage-native-ui.mjs android
       - name: Build and sign exact bundled package and separate instrumentation
         run: |
@@ -66,6 +66,7 @@ jobs:
           target.write_bytes(Path('deploy/load/AndroidBundledTaskPageProviderStoreProbe.java').read_bytes())
           target.with_name('MessengerHistoryBrokerFixture.java').write_bytes(Path('deploy/load/MessengerHistoryBrokerFixture.java').read_bytes())
           target.with_name('MessengerMemberListBrokerFixture.java').write_bytes(Path('deploy/load/MessengerMemberListBrokerFixture.java').read_bytes())
+          target.with_name('WorkspacePersonalPageBrokerFixture.java').write_bytes(Path('deploy/load/WorkspacePersonalPageBrokerFixture.java').read_bytes())
           PY
           gradle --no-daemon -p clients/android assembleRelease assembleReleaseAndroidTest
           apk=clients/android/app/build/outputs/apk/release/app-release.apk
