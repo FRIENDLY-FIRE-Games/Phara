@@ -26,8 +26,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
-          test "$(git rev-parse HEAD^)" = 90dad0dd243473912eb3424b0f6ffd3be6b2e9740220a3456be0d670c2acbf90
-          test "$(git rev-parse HEAD^^{tree})" = 4e11a2b88e5ecd235a0d49758b669cdeb0c914921a5296500304057b62f66d31
+          test "$(git rev-parse HEAD^)" = 04c04f721c486517ebfd2bbea350612a9055b9b69a5f8281bc395e6e18c7d7c0
+          test "$(git rev-parse HEAD^^{tree})" = f5e90931d5f0b01b7cd2ccd34d44284f81a2319a20368f9ae6f1d37b99acf13d
           git diff --exit-code HEAD^ HEAD -- clients/android web .github/workflows/native-platform-release-workflow.yml
           curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           npm --prefix web ci --ignore-scripts --no-audit --no-fund
           npm --prefix web run build
-          node --test web/android-task-page-cache.test.mjs
+          node --test web/android-task-page-cache.test.mjs web/android-messenger-history-cache.test.mjs web/android-messenger-member-list-cache.test.mjs
           node web/stage-native-ui.mjs android
       - name: Build and sign exact bundled package and separate instrumentation
         run: |
@@ -64,6 +64,8 @@ jobs:
           assert not target.exists()
           target.parent.mkdir(parents=True,exist_ok=True)
           target.write_bytes(Path('deploy/load/AndroidBundledTaskPageProviderStoreProbe.java').read_bytes())
+          target.with_name('MessengerHistoryBrokerFixture.java').write_bytes(Path('deploy/load/MessengerHistoryBrokerFixture.java').read_bytes())
+          target.with_name('MessengerMemberListBrokerFixture.java').write_bytes(Path('deploy/load/MessengerMemberListBrokerFixture.java').read_bytes())
           PY
           gradle --no-daemon -p clients/android assembleRelease assembleReleaseAndroidTest
           apk=clients/android/app/build/outputs/apk/release/app-release.apk
