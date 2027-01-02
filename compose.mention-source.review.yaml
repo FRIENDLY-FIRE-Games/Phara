@@ -48,6 +48,10 @@ services:
         read_only: true
         bind: {create_host_path: false}
   messenger:
+    # Existing app:8443 must stay on the original Presence interface;
+    # source app:8445 uses an independent numeric pinned dial.
+    extra_hosts:
+      app: ${PHARA_PRESENCE_CONTROL_LISTEN_IP:?existing exact private app Presence address}
     networks:
       mention-source:
         ipv4_address: ${PHARA_MENTION_SOURCE_WRITER_IP:?reviewed exact private address}
