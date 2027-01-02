@@ -5,17 +5,20 @@ set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_REPOSITORY" == FRIENDLY-FIRE-Games/Phara && "$GITHUB_REPOSITORY_ID" == 1480755663 ]]
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$root"
-pin=$(node clients/release/native-bundled-server-successor.cjs)
+pin=$(node clients/release/native-bundled-fixture-server.cjs)
 field(){ jq -er --arg key "$1" '.[$key]' <<< "$pin"; }
 server=$(field source);tree=$(field tree);run=$(field deployRun);attempt=$(field attempt);artifact=$(field artifactId);zipsha=$(field artifactSHA256);appsha=$(field appArchiveSHA256);backupsha=$(field backupArchiveSHA256);config=$(field appConfigID);manifest=$(field appManifestID)
 [[ "$(git -C server-under-test rev-parse HEAD)" == "$server" && "$(git -C server-under-test rev-parse HEAD^{tree})" == "$tree" ]]
 work=$(mktemp -d);trap 'rm -rf -- "$work"' EXIT
 # A successful build alone is insufficient. Verify exact actual deploy and
 # original attempt before reading bytes; no fixture variable supplies pins.
+if [[ "${PHARA_MODE1_EXPECT_DISCUSSIONS:-0}" == 1 ]]; then
+  gh api "repos/$GITHUB_REPOSITORY/commits/$server" | jq -e --arg sha "$server" --arg tree "$tree" '.sha==$sha and .commit.tree.sha==$tree and .commit.verification.verified==true and .commit.verification.reason=="valid"' >/dev/null
+fi
 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "$work/run.json"
 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs?per_page=100" > "$work/jobs.json"
 node - "$work/run.json" "$work/jobs.json" <<'JS'
-const fs=require('node:fs'),{actualDeployment,exactJob}=require('./clients/release/deployment-gate.cjs'),{requireServer}=require('./clients/release/native-bundled-server-successor.cjs'),s=requireServer(),r=JSON.parse(fs.readFileSync(process.argv[2])),jobs=JSON.parse(fs.readFileSync(process.argv[3]));if(r.id!==s.deployRun||r.run_attempt!==s.attempt||r.event!=='workflow_dispatch'||!actualDeployment(r,jobs,s.source)||!exactJob(jobs,r,'build',['Build release (no deployment credentials)','Build-only exact official artifact receipt (no deployment credentials)'])||!exactJob(jobs,r,'deploy',['Verify exact post-maintenance 74/13 controller sources before SSH','Verify the exact deployment artifact on a fresh runner','Deploy over SSH','Check public HTTPS']))throw Error('exact successful original deployment required');
+const fs=require('node:fs'),{actualDeployment,exactJob}=require('./clients/release/deployment-gate.cjs'),{requireServer}=require('./clients/release/native-bundled-fixture-server.cjs'),s=requireServer(),r=JSON.parse(fs.readFileSync(process.argv[2])),jobs=JSON.parse(fs.readFileSync(process.argv[3]));if(r.id!==s.deployRun||r.run_attempt!==s.attempt||r.event!=='workflow_dispatch'||!actualDeployment(r,jobs,s.source)||!exactJob(jobs,r,'build',['Build release (no deployment credentials)','Build-only exact official artifact receipt (no deployment credentials)'])||!exactJob(jobs,r,'deploy',['Verify exact post-maintenance 74/13 controller sources before SSH','Verify the exact deployment artifact on a fresh runner','Deploy over SSH','Check public HTTPS']))throw Error('exact successful original deployment required');
 JS
 gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" | jq -e --arg sha "$server" --arg digest "sha256:$zipsha" --arg name "phara-deploy-$attempt" --argjson run "$run" --argjson artifact "$artifact" '.id==$artifact and .name==$name and .workflow_run.id==$run and .workflow_run.head_sha==$sha and .workflow_run.head_branch=="main" and .workflow_run.repository_id==1480755663 and .workflow_run.head_repository_id==1480755663 and .digest==$digest and .expired==false' >/dev/null
 gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$work/images.zip"
