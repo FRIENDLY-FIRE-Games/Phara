@@ -1,7 +1,10 @@
 // The calendar screen: the toolbar, loading, and every change that starts on the grid or the side panel.
-import { createCalendarApi, type CalendarCategories, type CalendarRange, type CalendarSession } from "./calendar-api.js";
+import type { CalendarCategories, CalendarRange, CalendarSession } from "./calendar-api.js";
+import type { CalendarHost } from "./calendar-cache.js";
+import { createCalendarSettle } from "./calendar-resolve.js";
+import { createCalendarSync } from "./calendar-sync.js";
 import { openCalendarCategory } from "./calendar-category.js";
-import { askCalendarScope, calendarMessage, type CalendarSend } from "./calendar-dialog.js";
+import { askCalendar, askCalendarScope, calendarMessage, type CalendarSend } from "./calendar-dialog.js";
 import { createCalendarDivider } from "./calendar-divider.js";
 import { setupCalendarDrag } from "./calendar-drag.js";
 import { openCalendarEditor, type CalendarEditorOptions } from "./calendar-editor.js";
@@ -20,14 +23,17 @@ const at = (value?: string) => value ? Date.parse(value) : 0;
 const same = (a: Schedule, b: Schedule) => a.startDate === b.startDate && a.endDate === b.endDate && at(a.startsAt) === at(b.startsAt) && at(a.endsAt) === at(b.endsAt);
 
 export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
-  const api = createCalendarApi(session);
+  // Only the apps have a host for the copy on the device.
+  const sync = createCalendarSync(session, (window as Window & { pharaCalendar?: CalendarHost }).pharaCalendar,
+    createCalendarSettle((text, choices) => askCalendar("Изменение не отправлено", text, choices)));
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const today = () => dayDate(Math.floor(wallClock(Date.now(), zone) / DAY));
   let length: number = matchMedia("(max-width: 720px)").matches ? 3 : 7;
   let anchor = dayNumber(today());
   let tab: CalendarPanelTab = "categories";
   let range = nothing(), known = none();
-  let shown = "", notice = "", failure = "", drawnDay = "", turn = 0, active = false;
+  let shown = "", notice = "", failure = "", drawnDay = "", turn = 0, active = false, unsent = 0;
+  const message = () => failure || notice || (unsent ? `Не отправлено изменений: ${unsent}` : "");
   const entries = new Map<string, CalendarEntry>();
 
   const toolbar = element("div", "calendar-toolbar");
@@ -65,7 +71,7 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     : category.kind !== "space" && category.id === item?.categoryId);
   const editable = (entry: CalendarEntry) => Boolean(entry.task) || categoryOf(entry)?.canEdit === true;
 
-  const send: CalendarSend = (request, key) => api.write(request.method, request.route, key, request.body);
+  const send: CalendarSend = (request, key) => sync.write(request, key);
   const changed = () => { notice = ""; void load(); };
   const edit = (options: Pick<CalendarEditorOptions, "entry" | "slot" | "category" | "priority" | "readOnly">) =>
     void openCalendarEditor({ ...options, categories: known.categories, zone, send, changed });
@@ -120,7 +126,7 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     drawnDay = today();
     heading.textContent = month.format(dayNumber(visible[0]) * DAY);
     for (const [size, node] of views) node.setAttribute("aria-pressed", String(size === length));
-    status.textContent = failure || notice;
+    status.textContent = message();
     renderCalendarGrid(grid, days, zone, today(), actions);
     renderCalendarPanel(side, tab, unscheduled, known.categories, actions);
   }
@@ -129,16 +135,21 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     if (!active) return;
     const current = ++turn, visible = dates(), from = visible[0], to = visible[visible.length - 1];
     try {
-      // Other days are painted from memory first. The same days keep what is on screen.
+      // Other days are painted from what is already here. The same days keep what is on screen.
       if (shown !== from + to) {
+        const stored = await sync.cached(from, to);
+        if (current !== turn) return;
         shown = from + to;
-        range = api.cachedRange(from, to) ?? nothing();
+        range = stored.range ?? nothing();
+        known = stored.categories ?? known;
         draw();
       }
-      const [next, categories] = await Promise.all([api.range(from, to), api.categories()]);
+      const [next, categories] = await Promise.all([sync.range(from, to), sync.categories()]);
+      const count = await sync.pending();
       if (current !== turn) return;
+      unsent = count;
       // An unchanged answer keeps the screen, so that a periodic check does not move the focus.
-      if (next === range && categories === known && !failure && status.textContent === notice && drawnDay === today()) return;
+      if (next === range && categories === known && !failure && status.textContent === message() && drawnDay === today()) return;
       range = next;
       known = categories;
       failure = "";
@@ -164,7 +175,8 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
       if (active === value) return;
       active = value;
       shown = "";
-      if (value) void load(); else close();
+      // Opening the calendar asks again about changes left for later.
+      if (value) { sync.retry(); void load(); } else close();
     },
     // A redraw would drop a drag in progress.
     refresh: () => { if (!("universalDragging" in document.documentElement.dataset)) void load(); },
@@ -176,6 +188,7 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
       known = none();
       entries.clear();
       notice = failure = shown = "";
+      unsent = 0;
       grid.replaceChildren();
       side.replaceChildren();
     },
