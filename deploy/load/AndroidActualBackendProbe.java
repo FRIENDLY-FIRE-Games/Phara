@@ -25,12 +25,12 @@ import javax.crypto.SecretKey;
 public final class AndroidActualBackendProbe extends Instrumentation {
     private static final String ORIGIN="https://localhost:19443",WRONG="https://localhost:19444";
     private static final String WTAB="11111111-1111-4111-8111-111111111111",MTAB="22222222-2222-4222-8222-222222222222";
-    private Bundle args;private String stage="start",detail="none",portObservation="none",revokeProof="";private Activity activity;private WebView view;private String readerRegistry;
+    private Bundle args;private String stage="start",detail="none",portObservation="none",revokeProof="",discussionProof="";private Activity activity;private WebView view;private String readerRegistry;
     private static void need(boolean b){if(!b)throw new IllegalStateException("actual-backend-fixture");}
     @Override public void onCreate(Bundle a){super.onCreate(a);args=a;start();}
     @Override public void onStart(){
         Bundle out=new Bundle();
-        try{run();out.putString("stream","\nPASS actual installed Android bundled selected renderer backend phase="+args.getString("phase")+"\n"+revokeProof);finish(Activity.RESULT_OK,out);}
+        try{run();out.putString("stream","\nPASS actual installed Android bundled selected renderer backend phase="+args.getString("phase")+"\n"+revokeProof+discussionProof);finish(Activity.RESULT_OK,out);}
         catch(Throwable e){out.putString("stream","\nANDROID_ACTUAL_BACKEND_FAILED phase="+args.getString("phase")+" stage="+stage+" detail="+detail+" class="+e.getClass().getSimpleName()+"\n");finish(Activity.RESULT_CANCELED,out);}
     }
     private static WebView search(View root){
@@ -54,12 +54,14 @@ public final class AndroidActualBackendProbe extends Instrumentation {
             if(result instanceof String){JSONObject got=new JSONObject((String)result);if(expected.equals(got.optString("url"))&&"complete".equals(got.optString("state"))&&got.optBoolean("app"))return;}pause();
         }throw new IllegalStateException("page not loaded");
     }
-    private JSONObject readPort(String port,String action)throws Exception{
+    private JSONObject readPort(String port,String action)throws Exception{return readPort(port,action,null);}
+    private JSONObject readPort(String port,String action,Boolean unreadOnly)throws Exception{
+        need(("pharaMessengerDiscussionAndroid".equals(port))==(unreadOnly!=null));
         need("read".equals(action)||"pharaLibraryPageAndroid".equals(port)&&Arrays.asList("readTree","readEditable").contains(action));
-        need(Arrays.asList("pharaTaskPageAndroid","pharaLibraryPageAndroid","pharaWorkspaceNavigationAndroid","pharaWorkspaceInboxAndroid","pharaWorkspaceUnreadInboxAndroid","pharaMessengerHistoryAndroid","pharaMessengerMemberListAndroid").contains(port));
+        need(Arrays.asList("pharaTaskPageAndroid","pharaLibraryPageAndroid","pharaWorkspaceNavigationAndroid","pharaWorkspaceInboxAndroid","pharaWorkspaceUnreadInboxAndroid","pharaMessengerHistoryAndroid","pharaMessengerMemberListAndroid","pharaMessengerDiscussionAndroid").contains(port));
         String id=UUID.randomUUID().toString();
         String boot="(()=>{const p=window["+JSONObject.quote(port)+"];if(!p||p.onmessage)return false;window.__pharaFixtureResult=null;"
-            +"const id="+JSONObject.quote(id)+";const handler=e=>{try{const r=JSON.parse(e.data);if(r.id!==id)return;window.__pharaFixtureResult=JSON.stringify(r);if(p.onmessage===handler)p.onmessage=null;}catch{} };window.__pharaFixtureHandler=handler;p.onmessage=handler;p.postMessage(JSON.stringify({action:"+JSONObject.quote(action)+",id}));return true;})()";
+            +"const id="+JSONObject.quote(id)+";const handler=e=>{try{const r=JSON.parse(e.data);if(r.id!==id)return;window.__pharaFixtureResult=JSON.stringify(r);if(p.onmessage===handler)p.onmessage=null;}catch{} };window.__pharaFixtureHandler=handler;p.onmessage=handler;p.postMessage(JSON.stringify({action:"+JSONObject.quote(action)+",id"+(unreadOnly==null?"":",unreadOnly:"+unreadOnly)+"}));return true;})()";
         if(!Boolean.TRUE.equals(eval(boot))){portObservation="absent-or-busy";return null;}
         for(int i=0;i<100;i++){
             Object v=eval("window.__pharaFixtureResult");if(v instanceof String){JSONObject o=new JSONObject((String)v);need(id.equals(o.getString("id")));portObservation="correlated";return o;}pause();
@@ -163,7 +165,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
         return !ks.containsAlias(prefix+id)&&!record.exists()&&!new File(record.getPath()+".new").exists()&&!new File(record.getPath()+".bak").exists();
     }
     private JSONObject revokeDOM()throws Exception{
-        Object state=eval("JSON.stringify({url:location.href,text:/Synthetic (?:current cache|changed cache|new cache message|cached folder|cached document|own saved draft)/.test(document.body?.textContent||''),ready:document.readyState})");
+        Object state=eval("JSON.stringify({url:location.href,text:/Synthetic (?:current cache|changed cache|new cache message|other tracked discussion|discussion initial reply|discussion changed reply|cached folder|cached document|own saved draft)/.test(document.body?.textContent||''),ready:document.readyState})");
         return state instanceof String?new JSONObject((String)state):null;
     }
     private void revokedPage(Context c,String expected,String port,String deniedRoute,String token,long account,long space,String channel,String oldId)throws Exception{
@@ -216,6 +218,56 @@ public final class AndroidActualBackendProbe extends Instrumentation {
             if(r!=null){try{need(WorkspacePersonalPageCrypto.exactTag(r.raw,lane,account).equals(r.tag));WorkspacePersonalPageBroker.page(r.raw,lane);nonexportable("phara-workspace-personal-page-v1-"+s.id());}finally{Arrays.fill(r.raw,(byte)0);}}
         }
     }
+    private static void discussionRows(JSONObject page,boolean unread,String channel,String root,String other,int replies,boolean revoked)throws Exception{
+        JSONArray rows=page.getJSONArray("rows"),people=page.getJSONArray("people");need(!page.getBoolean("more"));
+        if(revoked){need(rows.length()==0&&people.length()==0);return;}
+        need(rows.length()==(unread?1:2)&&people.length()>0);boolean rootFound=false,otherFound=false;
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);need(channel.equals(row.getString("channelId"))&&!row.getBoolean("rootDeleted"));String id=row.getString("rootId");
+            if(root.equals(id)){need(!rootFound&&row.getLong("replyCount")==replies&&row.getLong("unread")==replies&&"Synthetic current cache message".equals(row.getString("text")));rootFound=true;}
+            else if(other.equals(id)){need(!unread&&!otherFound&&row.getLong("replyCount")==0&&row.getLong("unread")==0&&"Synthetic other tracked discussion".equals(row.getString("text")));otherFound=true;}
+            else need(false);
+        }need(rootFound&&(unread?!otherFound:otherFound));
+    }
+    private String discussionRecord(Context c,String profile,String scope,long account,boolean unread,String channel,String root,String other,int replies,boolean revoked,boolean present)throws Exception{
+        MessengerDiscussionPageCrypto.Scope bound=new MessengerDiscussionPageCrypto.Scope(ORIGIN,scope,profile,account,unread);
+        AndroidMessengerDiscussionPageStore store=new AndroidMessengerDiscussionPageStore(c);MessengerDiscussionPageCrypto.Record record=store.read(bound);
+        need((record!=null)==present);if(record==null)return null;
+        try{need(MessengerDiscussionPageCrypto.tag(record.tag));discussionRows(MessengerDiscussionPageBroker.page(record.raw,unread),unread,channel,root,other,replies,revoked);
+            nonexportable("phara-messenger-discussion-page-v1-"+bound.id());File file=new File(new File(c.getNoBackupFilesDir(),"messenger-discussion-page-v1"),bound.id()+".dpc");
+            byte[] encrypted=java.nio.file.Files.readAllBytes(file.toPath());need(encrypted.length>34&&encrypted.length<=MessengerDiscussionPageCrypto.MAXFILE&&encrypted[0]=='P'&&encrypted[1]=='D'&&encrypted[2]=='P'&&encrypted[3]=='1');
+            String raw=new String(encrypted,StandardCharsets.ISO_8859_1);need(!raw.contains("Synthetic current cache message")&&!raw.contains("Synthetic other tracked discussion")&&!raw.contains(record.tag)&&!raw.contains(args.getString("token")));
+            return record.tag;
+        }finally{Arrays.fill(record.raw,(byte)0);}
+    }
+    private JSONObject discussionPort(boolean unread)throws Exception{
+        String port="pharaMessengerDiscussionAndroid";for(int i=0;i<4;i++){JSONObject r=readPort(port,"read",unread);if(r!=null&&r.opt("page") instanceof JSONObject)return r;pause();}
+        detail="discussion-port-"+portObservation;throw new IllegalStateException("discussion result missing");
+    }
+    private void selectedDiscussions(Context c,String phase,String profile,String scope,long account,String channel,String root,String other,String[] prior)throws Exception{
+        boolean initial=phase.endsWith("initial"),restart=phase.endsWith("restart"),changed=phase.endsWith("changed"),revoked=phase.endsWith("revoked");need(initial||restart||changed||revoked);
+        int replies=changed||revoked?2:1;String[] tags=new String[2];
+        for(int filter=0;filter<2;filter++){boolean unread=filter==1;stage="selected-discussion-filter-"+filter;detail="native-current-result";
+            JSONObject r=discussionPort(unread);need("messengerDiscussionResult".equals(r.getString("action"))&&r.getLong("accountId")==account&&scope.equals(r.getString("serverScope"))&&r.getBoolean("unreadOnly")==unread);
+            detail="native-source";need((restart?"live-304":"live-200").equals(r.getString("source")));
+            detail="native-current-projection";discussionRows(r.getJSONObject("page"),unread,channel,root,other,replies,revoked);
+            detail="actual-keystore-record";tags[filter]=discussionRecord(c,profile,scope,account,unread,channel,root,other,replies,revoked,true);
+            detail="opaque-validator-change";need(initial?prior[filter]==null:prior[filter]!=null&&(restart?prior[filter].equals(tags[filter]):!prior[filter].equals(tags[filter])));
+        }
+        need(!tags[0].equals(tags[1]));
+        // Ordinary actual UI list, not a substituted renderer response. Do not
+        // open a thread or advance its receipt; both filter variants stay exact.
+        stage="selected-discussion-ordinary-ui";detail="open-discussion-list";
+        if(!Boolean.TRUE.equals(eval("(()=>{const b=document.querySelector('#messenger-discussions-nav');return !!b&&!!b.getClientRects().length&&getComputedStyle(b).visibility==='visible'})()")))clickVisible("#messenger-back");
+        clickVisible("#messenger-discussions-nav");waitDiscussionRows(root,other,false,revoked);
+        clickVisible(".messenger-discussions-tabs button:nth-of-type(2)");waitDiscussionRows(root,other,true,revoked);
+        discussionProof="PASS actual installed Android discussion filters phase="+phase+"; distinct encrypted validators, "+(restart?"live-304":revoked?"live-200 authoritative empty replacements":"live-200 current projection")+" and ordinary UI\n";detail="none";
+    }
+    private void waitDiscussionRows(String root,String other,boolean unread,boolean revoked)throws Exception{
+        String script="(()=>{const host=document.querySelector('#messenger-discussions-list');if(!host||host.hidden)return false;const rows=[...host.querySelectorAll('.messenger-discussion-preview')];const status=host.querySelector('.messenger-discussions-status');"
+                +"if(!status||!host.querySelector('.messenger-discussions-tabs button:nth-of-type("+(unread?2:1)+")')?.matches('[aria-pressed=true]'))return false;"
+                +(revoked?"return rows.length===0&&status.textContent.startsWith('Нет ');":"return rows.length==="+(unread?1:2)+"&&rows.some(r=>r.dataset.rootId==="+JSONObject.quote(root)+"&&r.textContent.includes('Synthetic current cache message'))&&"+(unread?"!":"")+"rows.some(r=>r.dataset.rootId==="+JSONObject.quote(other)+");")+"})()";
+        for(int i=0;i<200;i++){if(Boolean.TRUE.equals(eval(script)))return;pause();}detail="ordinary-discussion-list-not-current";throw new IllegalStateException("discussion ui not current");
+    }
     private void cachedMessenger(Context c,String profile,String scope,long account,String channel,String token,boolean present)throws Exception{
         JSONObject grant=actualJSON("/api/messenger/v1/channels/"+channel+"/cache-access",token,account);
         need(scope.equals(grant.getString("serverScope"))&&account==grant.getLong("accountId")&&channel.equals(grant.getString("channelId")));
@@ -235,7 +287,8 @@ public final class AndroidActualBackendProbe extends Instrumentation {
     private void run()throws Exception{
         Context c=getTargetContext();need(c.getPackageName().equals("games.friendlyfire.phara")&&Build.VERSION.SDK_INT==36&&BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED&&(c.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0);
         new NativeUIAssets(c.getAssets());stage="default-tls";verifyTLS();
-        String phase=args.getString("phase"),token=args.getString("token"),serverScope=args.getString("scope"),channel=args.getString("channel");
+        String phase=args.getString("phase"),token=args.getString("token"),serverScope=args.getString("scope"),channel=args.getString("channel"),discussionRoot=args.getString("discussionRoot"),discussionOther=args.getString("discussionOther");
+        need(TaskPageRepresentation.uuid(discussionRoot)&&TaskPageRepresentation.uuid(discussionOther)&&!discussionRoot.equals(discussionOther));
         long space=Long.parseLong(args.getString("space")),account=Long.parseLong(args.getString("account")),folder=Long.parseLong(args.getString("folder")),document=Long.parseLong(args.getString("document")),version=Long.parseLong(args.getString("version"));
         need(TaskPageRepresentation.positive(folder)&&TaskPageRepresentation.positive(document)&&TaskPageRepresentation.positive(version));
         need(token!=null&&token.matches("[A-Za-z0-9_-]{43}")&&TaskPageRepresentation.uuid(serverScope)&&TaskPageRepresentation.uuid(channel)&&TaskPageRepresentation.positive(space)&&TaskPageRepresentation.positive(account));
@@ -245,6 +298,11 @@ public final class AndroidActualBackendProbe extends Instrumentation {
             if(phase.startsWith("workspace")){cachedTask(c,server.profile,serverScope,account,space,prior);cachedPersonal(c,server.profile,serverScope,account,prior);cachedLibrary(c,server.profile,serverScope,account,space,folder,document,version,false,prior);}
             else if(phase.startsWith("messenger"))cachedMessenger(c,server.profile,serverScope,account,channel,token,prior);
             else cachedLibrary(c,server.profile,serverScope,account,space,folder,document,version,true,prior);
+        }
+        String[] discussionPrior=new String[2];
+        if(phase.startsWith("messenger")){
+            stage="preexisting-discussion-scope";boolean prior=!phase.endsWith("initial");int priorReplies=phase.endsWith("revoked")?2:1;
+            for(int f=0;f<2;f++)discussionPrior[f]=discussionRecord(c,server.profile,serverScope,account,f==1,channel,discussionRoot,discussionOther,priorReplies,false,prior);
         }
         stage="ordinary-activity";Intent intent=new Intent(Intent.ACTION_MAIN).setClass(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);activity=startActivitySync(intent);view=visible();
         String expected=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB;
@@ -262,6 +320,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
                 revokedPage(c,expected,"pharaMessengerHistoryAndroid","/api/messenger/v1/channels/"+channel+"/cache-access",token,account,space,channel,oldId);
                 stage="revoked-joined-list";JSONObject currentList=waitPort("pharaMessengerMemberListAndroid",false);need(account==currentList.getLong("accountId")&&serverScope.equals(currentList.getString("serverScope")));
                 JSONArray channels=currentList.getJSONArray("channels");for(int i=0;i<channels.length();i++)need(!channel.equals(channels.getJSONObject(i).getString("id")));
+                selectedDiscussions(c,phase,server.profile,serverScope,account,channel,discussionRoot,discussionOther,discussionPrior);
             }
         }else{
             waitPage(expected);checkProfile(server.profile,token);
@@ -302,6 +361,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
                 if(restart||changed)need("replay".equals(history.getString("source")));
                 if(changed)need(page.contains("Synthetic new cache message"));
                 stage="selected-member-list";JSONObject list=waitPort("pharaMessengerMemberListAndroid",false);need(list.getLong("accountId")==account&&serverScope.equals(list.getString("serverScope")));if(restart)need("live-304".equals(list.getString("source")));
+                selectedDiscussions(c,phase,server.profile,serverScope,account,channel,discussionRoot,discussionOther,discussionPrior);
             }
         }
         if(!revoked){stage="verified-encrypted-scope";if(phase.startsWith("workspace")){cachedTask(c,server.profile,serverScope,account,space,true);cachedPersonal(c,server.profile,serverScope,account,true);cachedLibrary(c,server.profile,serverScope,account,space,folder,document,version,false,true);}

@@ -90,6 +90,25 @@ api "$token" "$account" POST "/channels/$channel/join" '{}' >/dev/null
 send_message(){ local label="$1" mid;mid=$(node -p 'require("node:crypto").randomUUID()');api "$editorToken" "$operator" POST "/channels/$channel/messages" "$(jq -nc --arg id "$mid" --arg label "$label" '{clientMessageId:$id,schemaVersion:1,body:{type:"doc",content:[{type:"paragraph",content:[{type:"text",text:$label}]}]}}')" | jq -er .message.id; }
 message=$(send_message 'Synthetic current cache message')
 [[ "$message" =~ ^[a-f0-9-]{36}$ ]]
+# Android next-wave compatibility adds only a disposable, real M013
+# discussion capability. No production config, migration, or other optional
+# alert/mention/media runtime is enabled.
+if [[ "$PHARA_MODE1_PLATFORM" == android ]];then
+  [[ $("${remote[@]}" -s -o /dev/null -w '%{http_code}' -b "__Host-phara_session=$token" -H "X-Phara-Account: $account" "$origin/api/messenger/v1/discussions?unread=0&offset=0") == 404 ]]
+  export PHARA_MESSENGER_DISCUSSIONS_ENABLED=true
+  "${overlay[@]}" up -d --force-recreate --no-deps --wait --wait-timeout 90 messenger
+  for _ in $(seq 1 30);do if api "$token" "$account" GET /session | jq -e '.capabilities|index("discussions-review-v1")!=null' >/dev/null;then break;fi;sleep 1;done
+  api "$token" "$account" GET /session | jq -e '.capabilities|index("discussions-review-v1")!=null' >/dev/null
+  otherDiscussion=$(send_message 'Synthetic other tracked discussion')
+  [[ "$otherDiscussion" =~ ^[a-f0-9-]{36}$ && "$otherDiscussion" != "$message" ]]
+  api "$token" "$account" PUT "/channels/$channel/threads/$message/follow" | jq -e '.followed==true' >/dev/null
+  api "$token" "$account" PUT "/channels/$channel/threads/$otherDiscussion/follow" | jq -e '.followed==true' >/dev/null
+  send_discussion_reply(){ local label="$1" mid;mid=$(node -p 'require("node:crypto").randomUUID()');api "$editorToken" "$operator" POST "/channels/$channel/messages" "$(jq -nc --arg id "$mid" --arg label "$label" --arg root "$message" '{clientMessageId:$id,schemaVersion:1,threadRootId:$root,body:{type:"doc",content:[{type:"paragraph",content:[{type:"text",text:$label}]}]}}')" | jq -er .message.id; }
+  reply=$(send_discussion_reply 'Synthetic discussion initial reply');[[ "$reply" =~ ^[a-f0-9-]{36}$ ]]
+  api "$token" "$account" GET '/discussions?unread=0&offset=0' | jq -e --arg root "$message" --arg other "$otherDiscussion" '(.rows|length)==2 and any(.rows[];.rootId==$root and .replyCount==1 and .unread==1) and any(.rows[];.rootId==$other and .replyCount==0 and .unread==0)' >/dev/null
+  api "$token" "$account" GET '/discussions?unread=1&offset=0' | jq -e --arg root "$message" '(.rows|length)==1 and .rows[0].rootId==$root and .rows[0].unread==1' >/dev/null
+  export PHARA_MODE1_DISCUSSION_ROOT="$message" PHARA_MODE1_DISCUSSION_OTHER="$otherDiscussion"
+fi
 export PHARA_MODE1_ORIGIN="$origin" PHARA_MODE1_ACCOUNT="$account" PHARA_MODE1_TOKEN="$token" PHARA_MODE1_EDITOR_ACCOUNT="$operator" PHARA_MODE1_EDITOR_TOKEN="$editorToken" PHARA_MODE1_SCOPE="$PHARA_PLATFORM_SCOPE" PHARA_MODE1_SPACE="$space" PHARA_MODE1_TASK="$task" PHARA_MODE1_FOLDER="$folder" PHARA_MODE1_DOCUMENT="$document" PHARA_MODE1_VERSION=1 PHARA_MODE1_CHANNEL="$channel" PHARA_MODE1_MESSAGE="$message" PHARA_MODE1_EXTRA="$extra" PHARA_MODE1_TEST_KEY=$(openssl rand -hex 32)
 mkdir -m 700 "$extra/home" "$extra/broker";mkdir -p "$extra/home/.pki/nssdb"
 certutil -N -d "sql:$extra/home/.pki/nssdb" --empty-password
@@ -105,9 +124,16 @@ if [[ "$PHARA_MODE1_PLATFORM" == windows ]];then timeout --signal=TERM --kill-af
 for phase in initial restart;do run_phase "$phase";done
 owner "UPDATE phara_tasks SET title='Synthetic changed cache task',version=2 WHERE id=$task; INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id,created_at) VALUES($task,2,'Synthetic changed cache task',$status,'Todo',$operator,clock_timestamp()); UPDATE phara_folders SET name='Synthetic cached folder updated' WHERE id=$folder; INSERT INTO phara_document_versions(document_id,version,title,body,author_id) VALUES($document,2,'Synthetic cached document updated','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic cached document updated\"}]}]}',$operator); UPDATE phara_documents SET version=2 WHERE id=$document; UPDATE phara_task_notifications SET read_at=clock_timestamp() WHERE account_id=$account; UPDATE phara_navigation_preferences SET visible_tabs=ARRAY['overview','tasks'] WHERE account_id=$account;" >/dev/null
 newMessage=$(send_message 'Synthetic new cache message');[[ "$newMessage" =~ ^[a-f0-9-]{36}$ ]];export PHARA_MODE1_NEW_MESSAGE="$newMessage"
+if [[ "$PHARA_MODE1_PLATFORM" == android ]];then
+  changedReply=$(send_discussion_reply 'Synthetic discussion changed reply');[[ "$changedReply" =~ ^[a-f0-9-]{36}$ && "$changedReply" != "$reply" ]]
+  api "$token" "$account" GET '/discussions?unread=1&offset=0' | jq -e --arg root "$message" '(.rows|length)==1 and .rows[0].rootId==$root and .rows[0].replyCount==2 and .rows[0].unread==2' >/dev/null
+fi
 run_phase changed
 api "$editorToken" "$operator" DELETE "/channels/$channel/members/$account" >/dev/null
 owner "DELETE FROM phara_team_members WHERE team_id=$team AND account_id=$account" >/dev/null
+if [[ "$PHARA_MODE1_PLATFORM" == android ]];then
+  for unread in 0 1;do api "$token" "$account" GET "/discussions?unread=$unread&offset=0" | jq -e '.rows==[] and .people==[] and .more==false' >/dev/null;done
+fi
 run_phase revoked
 owner "DELETE FROM phara_web_sessions WHERE token_hash IN (decode('$digest','hex'),decode('$editorDigest','hex'))" >/dev/null
 unset PHARA_MODE1_TOKEN PHARA_MODE1_EDITOR_TOKEN PHARA_MODE1_TEST_KEY
