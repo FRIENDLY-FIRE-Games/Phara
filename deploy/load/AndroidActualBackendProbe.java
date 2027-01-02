@@ -1,0 +1,247 @@
+package games.friendlyfire.phara;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.ApplicationInfo;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import androidx.webkit.*;
+import org.json.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.net.URL;
+import javax.net.ssl.HttpsURLConnection;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import javax.crypto.SecretKey;
+
+/**
+ * Test-only signature-matching instrumentation. Real installed bundled Activity,
+ * default Android TLS, actual profile cookie, real fixed host WebMessage routes.
+ * No application source instrumentation, no guest-supplied route/account/cookie.
+ */
+public final class AndroidActualBackendProbe extends Instrumentation {
+    private static final String ORIGIN="https://localhost:19443",WRONG="https://localhost:19444";
+    private static final String WTAB="11111111-1111-4111-8111-111111111111",MTAB="22222222-2222-4222-8222-222222222222";
+    private Bundle args;private String stage="start";private Activity activity;private WebView view;private String readerRegistry;
+    private static void need(boolean b){if(!b)throw new IllegalStateException("actual-backend-fixture");}
+    @Override public void onCreate(Bundle a){super.onCreate(a);args=a;start();}
+    @Override public void onStart(){
+        Bundle out=new Bundle();
+        try{run();out.putString("stream","\nPASS actual installed Android bundled selected renderer backend phase="+args.getString("phase")+"\n");finish(Activity.RESULT_OK,out);}
+        catch(Throwable e){out.putString("stream","\nANDROID_ACTUAL_BACKEND_FAILED stage="+stage+" class="+e.getClass().getSimpleName()+"\n");finish(Activity.RESULT_CANCELED,out);}
+    }
+    private static WebView search(View root){
+        if(root instanceof WebView&&root.isShown())return (WebView)root;
+        if(root instanceof ViewGroup){ViewGroup g=(ViewGroup)root;for(int i=0;i<g.getChildCount();i++){WebView w=search(g.getChildAt(i));if(w!=null)return w;}}
+        return null;
+    }
+    private <T> T ui(Callable<T> action)throws Exception{
+        FutureTask<T> call=new FutureTask<>(action);runOnMainSync(call);return call.get(10,TimeUnit.SECONDS);
+    }
+    private static void pause()throws InterruptedException{Thread.sleep(150);}
+    private WebView visible()throws Exception{
+        for(int i=0;i<200;i++){WebView w=ui(()->search(activity.getWindow().getDecorView()));if(w!=null)return w;pause();}throw new IllegalStateException("no selected webview");
+    }
+    private Object eval(String js)throws Exception{
+        CompletableFuture<String> result=new CompletableFuture<>();ui(()->{view.evaluateJavascript(js,result::complete);return null;});
+        String raw=result.get(8,TimeUnit.SECONDS);return new JSONTokener(raw).nextValue();
+    }
+    private void waitPage(String expected)throws Exception{
+        for(int i=0;i<200;i++){Object result=eval("JSON.stringify({url:location.href,state:document.readyState,app:!!document.documentElement})");
+            if(result instanceof String){JSONObject got=new JSONObject((String)result);if(expected.equals(got.optString("url"))&&"complete".equals(got.optString("state"))&&got.optBoolean("app"))return;}pause();
+        }throw new IllegalStateException("page not loaded");
+    }
+    private JSONObject readPort(String port,String action)throws Exception{
+        need("read".equals(action)||"pharaLibraryPageAndroid".equals(port)&&Arrays.asList("readTree","readEditable").contains(action));
+        need(Arrays.asList("pharaTaskPageAndroid","pharaLibraryPageAndroid","pharaWorkspaceNavigationAndroid","pharaWorkspaceInboxAndroid","pharaWorkspaceUnreadInboxAndroid","pharaMessengerHistoryAndroid","pharaMessengerMemberListAndroid").contains(port));
+        String id=UUID.randomUUID().toString();
+        String boot="(()=>{const p=window["+JSONObject.quote(port)+"];if(!p||p.onmessage)return false;window.__pharaFixtureResult=null;"
+            +"const id="+JSONObject.quote(id)+";const handler=e=>{try{const r=JSON.parse(e.data);if(r.id!==id)return;window.__pharaFixtureResult=JSON.stringify(r);if(p.onmessage===handler)p.onmessage=null;}catch{} };window.__pharaFixtureHandler=handler;p.onmessage=handler;p.postMessage(JSON.stringify({action:"+JSONObject.quote(action)+",id}));return true;})()";
+        if(!Boolean.TRUE.equals(eval(boot)))return null;
+        for(int i=0;i<100;i++){
+            Object v=eval("window.__pharaFixtureResult");if(v instanceof String){JSONObject o=new JSONObject((String)v);need(id.equals(o.getString("id")));return o;}pause();
+        }
+        // Separate test driver callback only; do not touch the renderer's native app handler.
+        eval("(()=>{const p=window["+JSONObject.quote(port)+"];if(p&&p.onmessage===window.__pharaFixtureHandler)p.onmessage=null;return true})()");return null;
+    }
+    private JSONObject waitPort(String port,boolean deny)throws Exception{return waitPort(port,"read",deny);}
+    private JSONObject waitPort(String port,String action,boolean deny)throws Exception{
+        for(int i=0;i<8;i++){JSONObject r=readPort(port,action);
+            if(r!=null){Object page=r.opt("page");Object channels=r.opt("channels");boolean actual=(page instanceof JSONObject||channels instanceof JSONArray);if(deny&&!actual)return r;if(!deny&&actual)return r;}
+            Thread.sleep(500);
+        }throw new IllegalStateException("native result missing");
+    }
+    private void verifyTLS()throws Exception{
+        HttpsURLConnection good=(HttpsURLConnection)new URL(ORIGIN+"/api/client-info").openConnection();good.setConnectTimeout(5000);good.setReadTimeout(5000);good.setInstanceFollowRedirects(false);
+        try{need(good.getResponseCode()==200&&good.getServerCertificates().length>0);}finally{good.disconnect();}
+        HttpsURLConnection bad=(HttpsURLConnection)new URL(WRONG+"/api/client-info").openConnection();bad.setConnectTimeout(3000);bad.setReadTimeout(3000);bad.setInstanceFollowRedirects(false);
+        try{bad.getResponseCode();throw new IllegalStateException("unrelated CA unexpectedly trusted");}
+        catch(javax.net.ssl.SSLHandshakeException expected){}finally{bad.disconnect();}
+    }
+    private NativeRegistry.Server registry(Context c,String phase,long space)throws Exception{
+        SharedPreferences prefs=c.getSharedPreferences("native-servers",Context.MODE_PRIVATE),fixture=c.getSharedPreferences("backend-fixture-only",Context.MODE_PRIVATE);
+        boolean editor=phase.startsWith("editor");
+        if(editor){readerRegistry=prefs.getString("registry",null);need(readerRegistry!=null);
+            String editorRegistry=fixture.getString("editor-registry",null);
+            if("editor-initial".equals(phase)){need(editorRegistry==null&&prefs.edit().remove("registry").commit());}
+            else need(editorRegistry!=null&&prefs.edit().putString("registry",editorRegistry).commit());
+        }
+        NativeRegistry nativeRegistry=new NativeRegistry(prefs,false);
+        NativeRegistry.Server server=nativeRegistry.origin(ORIGIN);
+        if("workspace-initial".equals(phase)||"editor-initial".equals(phase)){
+            need(nativeRegistry.servers.isEmpty());server=nativeRegistry.add(ORIGIN,"Synthetic current backend",false);need(server!=null);server.tabs.clear();
+            NativeRegistry.Tab workspace=new NativeRegistry.Tab(WTAB);workspace.spaceId=space;workspace.title="Synthetic workspace";server.tabs.add(workspace);
+            NativeRegistry.Tab messenger=new NativeRegistry.Tab(MTAB);messenger.messenger=true;messenger.directory=true;server.tabs.add(messenger);
+        }else need(server!=null);
+        server.activeTab=phase.startsWith("messenger")?MTAB:WTAB;nativeRegistry.active=server.id;need(nativeRegistry.save());return server;
+    }
+    private void cookie(Context c,String profile,String token)throws Exception{
+        CompletableFuture<Boolean> done=new CompletableFuture<>();
+        ui(()->{WebView w=new WebView(c);need(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)&&WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO));WebViewCompat.setProfile(w,profile);
+            CookieManager m=WebViewCompat.getProfile(w).getCookieManager();m.setAcceptCookie(true);
+            m.setCookie(ORIGIN+"/","__Host-phara_session="+token+"; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age=3600",ok->{m.flush();w.destroy();done.complete(ok);});return null;});
+        need(Boolean.TRUE.equals(done.get(10,TimeUnit.SECONDS)));
+    }
+    private void checkProfile(String profile,String token)throws Exception{
+        need(ui(()->{Profile p=WebViewCompat.getProfile(view);CookieManager m=p.getCookieManager();return profile.equals(p.getName())&&("__Host-phara_session="+token).equals(TaskPageCookieProof.current(ORIGIN,m.getCookie(ORIGIN+"/"),CookieManagerCompat.getCookieInfo(m,ORIGIN+"/")));}));
+    }
+    private void navigate(String url)throws Exception{ui(()->{view.loadUrl(url);return null;});waitPage(url);}
+    private void library(String base,String suffix,String action,String route,String scope,boolean restart)throws Exception{
+        stage="selected-library-"+action+"-"+suffix.length();navigate(base+suffix);
+        JSONObject r=waitPort("pharaLibraryPageAndroid",action,false);
+        need(scope.equals(r.getString("serverScope"))&&route.equals(r.getString("route"))&&r.getJSONObject("page")!=null);
+        if(restart)need(r.getBoolean("reused"));
+        if(args.getString("phase").endsWith("changed")){String text=r.getJSONObject("page").toString();if(route.endsWith("/library"))need(text.contains("Synthetic cached folder updated"));if(route.matches(".*/documents/[0-9]+"))need(text.contains("Synthetic cached document updated"));}
+    }
+    private void denied(String route,String token,long account)throws Exception{
+        // Independently verify an actual current backend denial using the fixture's real
+        // authenticated session and normal TLS, never a constructed fake response.
+        HttpsURLConnection r=(HttpsURLConnection)new URL(ORIGIN+route).openConnection();
+        r.setConnectTimeout(5000);r.setReadTimeout(5000);r.setInstanceFollowRedirects(false);
+        r.setRequestProperty("Cookie","__Host-phara_session="+token);r.setRequestProperty("X-Phara-Account",Long.toString(account));
+        try{int status=r.getResponseCode();need(status==401||status==403||status==404);}finally{r.disconnect();}
+    }
+    private void revokedPage(String expected,String port,String deniedRoute,String token,long account)throws Exception{
+        denied(deniedRoute,token,account);
+        // The authorized app may remove the revoked selection. If it retains the
+        // route, require an explicit typed native denial rather than a timeout.
+        boolean checked=false;
+        for(int i=0;i<60;i++){
+            Object state=eval("JSON.stringify({url:location.href,text:(document.body?.innerText||'').includes('Synthetic current cache')||(document.body?.innerText||'').includes('Synthetic changed cache'),ready:document.readyState})");
+            if(state instanceof String){JSONObject got=new JSONObject((String)state);if("complete".equals(got.optString("ready"))&&!got.optBoolean("text")){
+                String live=got.getString("url");need(ServerAddress.sameOrigin(ORIGIN,live));
+                if(expected.equals(live)){waitPort(port,true);checked=true;break;}
+                if(!live.contains("space="+args.getString("space"))&&!live.contains("channel="+args.getString("channel"))){checked=true;break;}
+            }}pause();
+        }need(checked);
+        // No stale row rendered or typed native success is accepted.
+    }
+    private JSONObject actualJSON(String route,String token,long account)throws Exception{
+        HttpsURLConnection r=(HttpsURLConnection)new URL(ORIGIN+route).openConnection();r.setConnectTimeout(5000);r.setReadTimeout(5000);r.setInstanceFollowRedirects(false);
+        r.setRequestProperty("Cookie","__Host-phara_session="+token);r.setRequestProperty("X-Phara-Account",Long.toString(account));
+        try{need(r.getResponseCode()==200);ByteArrayOutputStream o=new ByteArrayOutputStream();try(InputStream in=r.getInputStream()){byte[] raw=new byte[4096];int n;while((n=in.read(raw))!=-1){need(o.size()+n<128*1024);o.write(raw,0,n);}}return new JSONObject(o.toString("UTF-8"));}finally{r.disconnect();}
+    }
+    private void nonexportable(String alias)throws Exception{
+        KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);java.security.Key key=ks.getKey(alias,null);need(key instanceof SecretKey&&"AES".equals(key.getAlgorithm())&&key.getEncoded()==null);
+    }
+    private void cachedTask(Context c,String profile,String scope,long account,long space,boolean present)throws Exception{
+        TaskPageRepresentation.Scope s=new TaskPageRepresentation.Scope(ORIGIN,scope,profile,account,space);TaskPageRepresentation.Record r=new AndroidTaskPageStore(c).read(s);
+        need((r!=null)==present);if(r!=null){try{need(TaskPageRepresentation.exact(s,r,new AndroidTaskPageValidator()));nonexportable("phara-task-page-v1-"+s.id());}finally{r.clear();}}
+    }
+    private void cachedPersonal(Context c,String profile,String scope,long account,boolean present)throws Exception{
+        AndroidWorkspacePersonalPageStore store=new AndroidWorkspacePersonalPageStore(c);
+        for(WorkspacePersonalPageCrypto.Lane lane:WorkspacePersonalPageCrypto.Lane.values()){
+            WorkspacePersonalPageCrypto.Scope s=new WorkspacePersonalPageCrypto.Scope(ORIGIN,scope,profile,account,lane);WorkspacePersonalPageCrypto.Record r=store.read(s);need((r!=null)==present);
+            if(r!=null){try{need(WorkspacePersonalPageCrypto.exactTag(r.raw,lane,account).equals(r.tag));WorkspacePersonalPageBroker.page(r.raw,lane);nonexportable("phara-workspace-personal-page-v1-"+s.id());}finally{Arrays.fill(r.raw,(byte)0);}}
+        }
+    }
+    private void cachedMessenger(Context c,String profile,String scope,long account,String channel,String token,boolean present)throws Exception{
+        JSONObject grant=actualJSON("/api/messenger/v1/channels/"+channel+"/cache-access",token,account);
+        need(scope.equals(grant.getString("serverScope"))&&account==grant.getLong("accountId")&&channel.equals(grant.getString("channelId")));
+        MessengerHistoryCrypto.Scope h=new MessengerHistoryCrypto.Scope(ORIGIN,scope,profile,account,channel,grant.getString("membershipProof"));
+        byte[] raw=new AndroidMessengerHistoryStore(c).read(h);need((raw!=null)==present);
+        if(raw!=null){try{String text=new String(raw,StandardCharsets.UTF_8);JSONObject record=MessengerHistoryBroker.record(new JSONObject(text),channel);need(record.getJSONArray("messages").length()>0&&!text.contains("receiptToken")&&!text.contains("receiptSummary")&&!text.contains(token));nonexportable("phara-messenger-history-v2-"+h.id());}finally{Arrays.fill(raw,(byte)0);}}
+        MessengerMemberListCrypto.Scope l=new MessengerMemberListCrypto.Scope(ORIGIN,scope,profile,account);MessengerMemberListCrypto.Record list=new AndroidMessengerMemberListStore(c).read(l);need((list!=null)==present);
+        if(list!=null){try{MessengerMemberListBroker.channels(list.raw);nonexportable("phara-messenger-member-list-v1-"+l.id());}finally{Arrays.fill(list.raw,(byte)0);}}
+    }
+    private void cachedLibrary(Context c,String profile,String scope,long account,long space,long folder,long document,long version,boolean editor,boolean present)throws Exception{
+        String base=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB;String[] suffix=editor?new String[]{"&document="+document}:new String[]{"","","&folder="+folder,"&document="+document,"&document="+document+"&version="+version};
+        AndroidLibraryPageStore store=new AndroidLibraryPageStore(c);for(int i=0;i<suffix.length;i++){LibraryPageRepresentation.Lane lane=editor?LibraryPageRepresentation.Lane.EDITABLE:i==1?LibraryPageRepresentation.Lane.TREE:LibraryPageRepresentation.Lane.SELECTION;
+            LibraryPageRepresentation.Scope s=new LibraryPageRepresentation.Scope(ORIGIN,scope,profile,account,space,LibraryPageRepresentation.selection(ORIGIN,WTAB,space,base+suffix[i],lane));LibraryPageRepresentation.Record r=store.read(s);need((r!=null)==present);
+            if(r!=null){try{need(LibraryPageRepresentation.exact(s,r,new AndroidLibraryPageValidator()));nonexportable("phara-library-page-v1-"+s.id());}finally{r.clear();}}
+        }
+    }
+    private void run()throws Exception{
+        Context c=getTargetContext();need(c.getPackageName().equals("games.friendlyfire.phara")&&Build.VERSION.SDK_INT==36&&BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED&&(c.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0);
+        new NativeUIAssets(c.getAssets());stage="default-tls";verifyTLS();
+        String phase=args.getString("phase"),token=args.getString("token"),serverScope=args.getString("scope"),channel=args.getString("channel");
+        long space=Long.parseLong(args.getString("space")),account=Long.parseLong(args.getString("account")),folder=Long.parseLong(args.getString("folder")),document=Long.parseLong(args.getString("document")),version=Long.parseLong(args.getString("version"));
+        need(TaskPageRepresentation.positive(folder)&&TaskPageRepresentation.positive(document)&&TaskPageRepresentation.positive(version));
+        need(token!=null&&token.matches("[A-Za-z0-9_-]{43}")&&TaskPageRepresentation.uuid(serverScope)&&TaskPageRepresentation.uuid(channel)&&TaskPageRepresentation.positive(space)&&TaskPageRepresentation.positive(account));
+        stage="registry";NativeRegistry.Server server=registry(c,phase,space);
+        if("workspace-initial".equals(phase)||"editor-initial".equals(phase)){stage="profile-seed";cookie(c,server.profile,token);}
+        if(phase.endsWith("initial")||phase.endsWith("restart")){stage="preexisting-encrypted-scope";boolean prior=phase.endsWith("restart");
+            if(phase.startsWith("workspace")){cachedTask(c,server.profile,serverScope,account,space,prior);cachedPersonal(c,server.profile,serverScope,account,prior);cachedLibrary(c,server.profile,serverScope,account,space,folder,document,version,false,prior);}
+            else if(phase.startsWith("messenger"))cachedMessenger(c,server.profile,serverScope,account,channel,token,prior);
+            else cachedLibrary(c,server.profile,serverScope,account,space,folder,document,version,true,prior);
+        }
+        stage="ordinary-activity";Intent intent=new Intent(Intent.ACTION_MAIN).setClass(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);activity=startActivitySync(intent);view=visible();
+        String expected=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB;
+        if(phase.startsWith("messenger")){expected=ORIGIN+"/messenger/?nativeInstance="+MTAB+"&channel="+channel;final String url=expected;ui(()->{view.loadUrl(url);return null;});}
+        stage="selected-page";boolean revoked=phase.endsWith("revoked");
+        if(revoked){
+            checkProfile(server.profile,token);
+            if(phase.startsWith("workspace")){
+                revokedPage(expected,"pharaTaskPageAndroid","/api/spaces/"+space+"/tasks?board=1",token,account);
+                stage="revoked-personal-current";JSONObject currentNav=waitPort("pharaWorkspaceNavigationAndroid",false);need(account==currentNav.getLong("accountId")&&serverScope.equals(currentNav.getString("serverScope")));
+                JSONObject currentInbox=waitPort("pharaWorkspaceInboxAndroid",false);need(!currentInbox.getJSONObject("page").toString().contains("Synthetic changed cache task")&&!currentInbox.getJSONObject("page").toString().contains("Synthetic current cache task"));
+            }else{
+                revokedPage(expected,"pharaMessengerHistoryAndroid","/api/messenger/v1/channels/"+channel+"/cache-access",token,account);
+                stage="revoked-joined-list";JSONObject currentList=waitPort("pharaMessengerMemberListAndroid",false);need(account==currentList.getLong("accountId")&&serverScope.equals(currentList.getString("serverScope")));
+                JSONArray channels=currentList.getJSONArray("channels");for(int i=0;i<channels.length();i++)need(!channel.equals(channels.getJSONObject(i).getString("id")));
+            }
+        }else{
+            waitPage(expected);checkProfile(server.profile,token);
+            boolean restart=phase.endsWith("restart"),changed=phase.endsWith("changed");
+            if(phase.startsWith("editor")){
+                String base=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB,route="/api/spaces/"+space;
+                library(base,"&document="+document,"readEditable",route+"/documents/"+document,serverScope,restart);
+            }else if(phase.startsWith("workspace")){
+                stage="task-selected-port";JSONObject task=waitPort("pharaTaskPageAndroid",false);
+                need(serverScope.equals(task.getString("serverScope")));JSONObject page=task.getJSONObject("page");
+                need(page.toString().contains(changed?"Synthetic changed cache task":"Synthetic current cache task"));if(restart)need(task.getBoolean("reused"));
+                for(String p:new String[]{"pharaWorkspaceNavigationAndroid","pharaWorkspaceInboxAndroid","pharaWorkspaceUnreadInboxAndroid"}){
+                    stage=p;JSONObject r=waitPort(p,false);need(r.getLong("accountId")==account&&serverScope.equals(r.getString("serverScope")));if(restart)need("live-304".equals(r.getString("source")));
+                    JSONObject personal=r.getJSONObject("page");if(p.equals("pharaWorkspaceNavigationAndroid")){JSONArray tabs=personal.getJSONArray("visibleTabs");need(tabs.toString().contains("tasks")&&tabs.toString().contains("documents")!=changed);}
+                    if(p.equals("pharaWorkspaceUnreadInboxAndroid"))need(personal.getLong("unread")==(changed?0:1));
+                }
+                String base=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB,route="/api/spaces/"+space;
+                library(base,"","read",route+"/library",serverScope,restart);
+                library(base,"","readTree",route+"/library/tree?kind=root",serverScope,restart);
+                library(base,"&folder="+folder,"read",route+"/library?folder="+folder,serverScope,restart);
+                library(base,"&document="+document,"read",route+"/documents/"+document,serverScope,restart);
+                library(base,"&document="+document+"&version="+version,"read",route+"/documents/"+document+"/versions/"+version,serverScope,restart);
+            }else{
+                stage="selected-messenger-history";JSONObject history=waitPort("pharaMessengerHistoryAndroid",false);
+                need(history.getLong("accountId")==account&&serverScope.equals(history.getString("serverScope"))&&channel.equals(history.getString("channelId")));
+                String page=history.getJSONObject("page").toString();need(page.contains("Synthetic"));
+                if(restart||changed)need("replay".equals(history.getString("source")));
+                if(changed)need(page.contains("Synthetic new cache message"));
+                stage="selected-member-list";JSONObject list=waitPort("pharaMessengerMemberListAndroid",false);need(list.getLong("accountId")==account&&serverScope.equals(list.getString("serverScope")));if(restart)need("live-304".equals(list.getString("source")));
+            }
+        }
+        if(!revoked){stage="verified-encrypted-scope";if(phase.startsWith("workspace")){cachedTask(c,server.profile,serverScope,account,space,true);cachedPersonal(c,server.profile,serverScope,account,true);cachedLibrary(c,server.profile,serverScope,account,space,folder,document,version,false,true);}
+            else if(phase.startsWith("messenger"))cachedMessenger(c,server.profile,serverScope,account,channel,token,true);
+            else cachedLibrary(c,server.profile,serverScope,account,space,folder,document,version,true,true);
+        }
+        stage="finish";ui(()->{activity.finish();return null;});
+        for(int i=0;i<60&&!ui(()->activity.isDestroyed());i++)pause();need(ui(()->activity.isDestroyed()));
+        if(phase.startsWith("editor")){
+            SharedPreferences prefs=c.getSharedPreferences("native-servers",Context.MODE_PRIVATE),fixture=c.getSharedPreferences("backend-fixture-only",Context.MODE_PRIVATE);
+            need(fixture.edit().putString("editor-registry",prefs.getString("registry",null)).commit()&&prefs.edit().putString("registry",readerRegistry).commit());
+        }
+    }
+}
