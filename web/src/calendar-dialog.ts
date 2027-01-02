@@ -11,6 +11,7 @@ const MESSAGES: Record<string, string> = {
   "calendar-not-found": "Задача или категория больше не доступна.",
   "calendar-schedule": "Проверьте даты, время и окончание повтора.",
   "calendar-editor": "Не найден активный пользователь с таким адресом.",
+  "calendar-queued": "Изменения сохранены на устройстве, ожидают отправки.",
   "calendar-unsent": "Эта запись ещё не отправлена на сервер. Повторите после отправки.",
 };
 export const calendarMessage = (error: unknown) => error instanceof Error && MESSAGES[error.message] || "Не удалось сохранить. Проверьте связь и повторите.";
@@ -43,20 +44,21 @@ export function calendarDialog(label: string, send: CalendarSend, changed: () =>
 
   // A repeated attempt of the same change keeps its key.
   const keys = new Map<string, string>();
-  let busy = false;
+  let busy = false, closed = false;
   async function run(requests: CalendarRequest[]) {
-    if (busy) return;
+    if (busy || closed || !dialog.open) return;
     busy = true;
     status.textContent = "";
     save.disabled = remove.disabled = true;
     try {
       for (const request of requests) {
+        if (closed || !dialog.open) break;
         const text = JSON.stringify(request);
         const key = keys.get(text) ?? crypto.randomUUID();
         keys.set(text, key);
         await send(request, key);
       }
-      dialog.close();
+      if (dialog.open) dialog.close();
     } catch (error) {
       status.textContent = calendarMessage(error);
     } finally {
@@ -82,8 +84,8 @@ export function calendarDialog(label: string, send: CalendarSend, changed: () =>
     actions.append(cancel, save);
     form.append(status, actions);
     dialog.append(form);
-    cancel.addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => dialog.remove());
+    cancel.addEventListener("click", () => { closed = true; if (dialog.open) dialog.close(); });
+    dialog.addEventListener("close", () => { closed = true; dialog.remove(); });
     document.body.append(dialog);
     dialog.showModal();
     return dialog;

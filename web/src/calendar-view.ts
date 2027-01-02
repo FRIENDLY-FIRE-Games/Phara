@@ -32,7 +32,7 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
   let anchor = dayNumber(today());
   let tab: CalendarPanelTab = "categories";
   let range = nothing(), known = none();
-  let shown = "", notice = "", failure = "", drawnDay = "", turn = 0, active = false, unsent = 0;
+  let shown = "", notice = "", failure = "", drawnDay = "", turn = 0, active = false, unsent = 0, actionGeneration = 0, redrawPending = false;
   const message = () => failure || notice || (unsent ? `Не отправлено изменений: ${unsent}` : "");
   const entries = new Map<string, CalendarEntry>();
 
@@ -50,7 +50,7 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     toolbar.append(node);
     return node;
   }
-  function go(next: number, size = length) { anchor = next; length = size; notice = ""; void load(); }
+  function go(next: number, size = length) { drag.reset(); anchor = next; length = size; notice = ""; void load(); }
   button("‹", () => go(anchor - length)).setAttribute("aria-label", "Назад");
   button("Сегодня", () => go(dayNumber(today())));
   button("›", () => go(anchor + length)).setAttribute("aria-label", "Вперёд");
@@ -71,36 +71,57 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     : category.kind !== "space" && category.id === item?.categoryId);
   const editable = (entry: CalendarEntry) => Boolean(entry.task) || categoryOf(entry)?.canEdit === true;
 
-  const send: CalendarSend = (request, key) => sync.write(request, key);
-  const changed = () => { notice = ""; void load(); };
-  const edit = (options: Pick<CalendarEditorOptions, "entry" | "slot" | "category" | "priority" | "readOnly">) =>
-    void openCalendarEditor({ ...options, categories: known.categories, zone, send, changed });
+  // Capture the same verified calendar owner when opening an editor or asking
+  // for recurrence scope. A late dialog/request must not send into a new view
+  // or account even if native/Web session headers now describe another user.
+  function action() {
+    const epoch = session.epoch(), generation = actionGeneration;
+    const valid = () => active && epoch !== undefined && session.epoch() === epoch && generation === actionGeneration;
+    const send: CalendarSend = async (request, key) => {
+      if (!valid()) throw new Error("calendar-editor");
+      await sync.write(request, key);
+      if (!valid()) throw new Error("calendar-editor");
+    };
+    const changed = () => { if (valid()) { notice = ""; void load(); } };
+    return { valid, send, changed };
+  }
+  const entryCurrent = (entry: CalendarEntry) => active && !redrawPending && entries.get(entry.key) === entry && editable(entry);
+  const edit = (options: Pick<CalendarEditorOptions, "entry" | "slot" | "category" | "priority" | "readOnly">) => {
+    const bound = action();
+    if (bound.valid() && !drag.busy()) void openCalendarEditor({ ...options, categories: known.categories, zone, send: bound.send, changed: bound.changed });
+  };
 
-  async function apply(request: CalendarRequest) {
+  async function apply(request: CalendarRequest, bound = action()) {
+    if (!bound.valid()) return false;
     try {
-      await send(request, crypto.randomUUID());
+      await bound.send(request, crypto.randomUUID());
       notice = "";
       return true;
     } catch (error) {
-      notice = error instanceof Error && error.message === "calendar-conflict" ? "Задачу уже изменили. Календарь обновлён, повторите действие." : calendarMessage(error);
-      // Puts back what a resize has already stretched.
-      draw();
+      if (bound.valid()) {
+        notice = calendarMessage(error);
+        draw();
+      }
       return false;
     } finally {
-      void load();
+      if (bound.valid()) void load();
     }
   }
-  // A series asks which occurrences the change covers.
+  // A series asks which occurrences the change covers. Revalidate after the
+  // asynchronous prompt and refuse a detached or refreshed old entry.
   async function reschedule(entry: CalendarEntry, schedule: Schedule) {
+    const bound = action();
+    if (!bound.valid() || !entryCurrent(entry)) return false;
     const series = Boolean(entry.item?.rule);
     const scope = series && !same(entry.schedule, schedule) ? await askCalendarScope() : undefined;
-    if (same(entry.schedule, schedule) || series && !scope) {
-      draw();
+    if (!bound.valid() || !entryCurrent(entry) || same(entry.schedule, schedule) || series && !scope) {
+      if (bound.valid()) draw();
       return false;
     }
-    return apply(scheduleRequest(entry, schedule, scope));
+    return apply(scheduleRequest(entry, schedule, scope), bound);
   }
   function move(entry: CalendarEntry, slot: CalendarSlot | null) {
+    if (!entryCurrent(entry)) return Promise.resolve(false);
     if (slot) return reschedule(entry, movedSchedule(entry.schedule, slot, zone));
     return apply(entry.block ? deleteRequest(entry) : scheduleRequest(entry, {}));
   }
@@ -108,15 +129,17 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
   const actions: CalendarPanelActions = {
     editable,
     color: entry => categoryOf(entry)?.color,
-    open: entry => edit({ entry, readOnly: !editable(entry) }),
-    complete: (entry, completed) => void apply(completionRequest(entry, completed)),
+    open: entry => { const found = entries.get(entry.key); if (found && !redrawPending) edit({ entry: found, readOnly: !editable(found) }); },
+    complete: (entry, completed) => { const found = entries.get(entry.key); if (found && entryCurrent(found) && !drag.busy()) void apply(completionRequest(found, completed)); },
     create: slot => edit({ slot }),
-    tab: value => { tab = value; draw(); },
+    tab: value => { drag.reset(); tab = value; draw(); },
     add: group => edit(group),
-    editCategory: category => void openCalendarCategory({ category, canCreateCommon: known.canCreateCommon, send, changed }),
+    editCategory: category => { const bound = action(); if (bound.valid() && !drag.busy()) void openCalendarCategory({ category, canCreateCommon: known.canCreateCommon, send: bound.send, changed: bound.changed }); },
   };
 
   function draw() {
+    if (drag.busy()) { redrawPending = true; return; }
+    redrawPending = false;
     if (!active) return;
     const visible = dates();
     const { days, unscheduled } = arrangeCalendar(range, visible, zone);
@@ -135,13 +158,12 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     if (!active) return;
     const current = ++turn, visible = dates(), from = visible[0], to = visible[visible.length - 1];
     try {
-      // Other days are painted from what is already here. The same days keep what is on screen.
+      // Do not prepaint a retained answer before current range/authority checks.
+      // Switching days clears both range and category authority immediately.
       if (shown !== from + to) {
-        const stored = await sync.cached(from, to);
-        if (current !== turn) return;
         shown = from + to;
-        range = stored.range ?? nothing();
-        known = stored.categories ?? known;
+        range = nothing();
+        known = none();
         draw();
       }
       const [next, categories] = await Promise.all([sync.range(from, to), sync.categories()]);
@@ -163,9 +185,11 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     draw();
   }
 
-  const drag = setupCalendarDrag(body, zone, { find: key => entries.get(key), editable, move, resize: (entry, schedule) => void reschedule(entry, schedule) });
+  const drag = setupCalendarDrag(body, zone, { find: key => entries.get(key), editable: entry => editable(entry) && !redrawPending && active, move, resize: reschedule, settled: () => { if (redrawPending && active) draw(); } });
 
   function close() {
+    actionGeneration++;
+    redrawPending = false;
     turn++;
     drag.reset();
     for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog.calendar-editor")) dialog.close();
@@ -179,7 +203,7 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
       if (value) { sync.retry(); void load(); } else close();
     },
     // A redraw would drop a drag in progress.
-    refresh: () => { if (!("universalDragging" in document.documentElement.dataset)) void load(); },
+    refresh: () => { if (!drag.busy() && !("universalDragging" in document.documentElement.dataset)) void load(); },
     // For a sign-out or an account change: nothing of the earlier account stays.
     clear() {
       active = false;
