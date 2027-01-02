@@ -9,7 +9,7 @@ const seq=(v,min=0)=>Number.isSafeInteger(v)&&v>=min;
 const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
 const shape=(v,req,opt=[])=>obj(v)&&req.every(k=>Object.hasOwn(v,k))&&Object.keys(v).every(k=>req.includes(k)||opt.includes(k));
 const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
-const nameOK=/^[a-f0-9]{64}\.[a-f0-9]{64}\.mhc$/,tempOK=/^\.[a-f0-9]{64}\.[a-f0-9]{64}\.[a-f0-9]{32}\.tmp$/;
+const nameOK=/^[a-f0-9]{64}\.[a-f0-9]{64}(?:\.[a-f0-9]{64})?\.mhc$/,tempOK=/^\.[a-f0-9]{64}\.[a-f0-9]{64}(?:\.[a-f0-9]{64})?\.[a-f0-9]{32}\.tmp$/,historyTag=/^"phara-history-v1-[a-f0-9]{64}"$/;
 const markerOK=/^[a-f0-9]{64}\.purge$/;
 const MAGIC=Buffer.from('PMH1'),PURGE=Buffer.from('PMH-PURGE-1');
 function need(v){if(!v)throw Error('history-cache');}
@@ -65,36 +65,54 @@ function purgeHistoryProfile(root,b){
  for(const n of fs.readdirSync(d).filter(n=>n.startsWith(prefix+'.')||n.startsWith('.'+prefix+'.'))){if(n===prefix+'.purge')continue;need(nameOK.test(n)||tempOK.test(n));const p=path.join(d,n);exactFile(p);fs.unlinkSync(p);}
  fs.unlinkSync(marker);return true;
 }
-function cacheName(b,scope){return {ns:JSON.stringify([1,b.origin,scope,b.profileId,b.accountId,b.channelId]),prefix:profileHash(b)};}
-function purgeChannel(root,b,scope){const d=directory(root,false);if(!d)return;const {ns,prefix}=cacheName(b,scope),p=path.join(d,prefix+'.'+hash(ns)+'.mhc');if(fs.existsSync(p)){exactFile(p);fs.unlinkSync(p);}}
-function store(root,safe,b,scope,proof){
+function cacheName(b,scope,before){const tuple=[1,b.origin,scope,b.profileId,b.accountId,b.channelId],tailNS=JSON.stringify(tuple),prefix=profileHash(b),channel=hash(tailNS);
+ if(before===undefined)return {ns:tailNS,prefix,id:prefix+'.'+channel,channel};
+ need(seq(before,1));const ns=JSON.stringify([...tuple,'older',before,50]);return {ns,prefix,id:prefix+'.'+channel+'.'+hash(ns),channel};
+}
+function olderRecord(value,ch,before){need(shape(value,['etag','record'])&&typeof value.etag==='string'&&historyTag.test(value.etag));const r=record(value.record,ch);need(r.messages.every(m=>m.messageSeq<before));return {etag:value.etag,record:r};}
+function purgeChannel(root,b,scope){const d=directory(root,false);if(!d)return;const {id}=cacheName(b,scope);for(const n of fs.readdirSync(d)){if(n===id+'.mhc'||n.startsWith(id+'.')||n.startsWith('.'+id+'.')){need(nameOK.test(n)||tempOK.test(n));const p=path.join(d,n);exactFile(p);fs.unlinkSync(p);}}}
+function store(root,safe,b,scope,proof,before){
  need(safe?.isEncryptionAvailable?.()===true);const d=directory(root),prefix=profileHash(b);
  if(fs.existsSync(path.join(d,prefix+'.purge')))purgeHistoryProfile(root,b);
- const {ns}=cacheName(b,scope),id=prefix+'.'+hash(ns),file=path.join(d,id+'.mhc');
+ const {ns,id}=cacheName(b,scope,before),file=path.join(d,id+'.mhc');
  const aad=Buffer.from('phara-messenger-history-v1\n'+ns+'\n'+proof);
  const remove=()=>{try{if(fs.existsSync(file)){exactFile(file);fs.unlinkSync(file);}}catch{}};
  function inventory(){exactDir(d);const out=[];for(const n of fs.readdirSync(d)){const p=path.join(d,n);if(tempOK.test(n)){exactFile(p);fs.unlinkSync(p);}else if(markerOK.test(n)){exactFile(p);need(fs.readFileSync(p).equals(PURGE));}else{need(nameOK.test(n));out.push({p,time:exactFile(p).mtimeMs});}}need(out.length<=MAXFILES);return out;}
- function read(){let key,plain;try{if(!inventory().some(x=>x.p===file))return;const bytes=fs.readFileSync(file);need(bytes.length>34&&bytes.subarray(0,4).equals(MAGIC));const len=bytes.readUInt16BE(4);need(len>0&&len<=4096&&bytes.length>34+len);const wrapped=bytes.subarray(6,6+len),text=safe.decryptString(wrapped);need(/^[A-Za-z0-9_-]{43}$/.test(text));key=Buffer.from(text,'base64url');need(key.length===32&&key.toString('base64url')===text);const dec=crypto.createDecipheriv('aes-256-gcm',key,bytes.subarray(6+len,18+len));dec.setAAD(aad);dec.setAuthTag(bytes.subarray(18+len,34+len));plain=Buffer.concat([dec.update(bytes.subarray(34+len)),dec.final()]);return record(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(plain)),b.channelId);}catch{remove();}finally{key?.fill(0);plain?.fill(0);}}
- function write(r,current){let key,plain,fd,tmp;try{r=record(r,b.channelId);const files=inventory();key=crypto.randomBytes(32);const wrapped=safe.encryptString(key.toString('base64url'));need(Buffer.isBuffer(wrapped)&&wrapped.length>0&&wrapped.length<=4096);const head=Buffer.alloc(6);MAGIC.copy(head);head.writeUInt16BE(wrapped.length,4);const nonce=crypto.randomBytes(12);plain=Buffer.from(JSON.stringify(r));const enc=crypto.createCipheriv('aes-256-gcm',key,nonce);enc.setAAD(aad);const encrypted=Buffer.concat([enc.update(plain),enc.final()]),bytes=Buffer.concat([head,wrapped,nonce,enc.getAuthTag(),encrypted]);need(bytes.length<=MAXFILE);current();tmp=path.join(d,'.'+id+'.'+crypto.randomBytes(16).toString('hex')+'.tmp');fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;current();if(files.length>=MAXFILES&&!files.some(x=>x.p===file)){const victim=files.sort((a,b)=>a.time-b.time||a.p.localeCompare(b.p))[0].p;exactFile(victim);fs.unlinkSync(victim);}if(fs.existsSync(file))exactFile(file);fs.renameSync(tmp,file);tmp=undefined;try{current();}catch(e){remove();throw e;}}catch{}finally{if(fd!==undefined)fs.closeSync(fd);if(tmp&&fs.existsSync(tmp)){exactFile(tmp);fs.unlinkSync(tmp);}key?.fill(0);plain?.fill(0);}}
- return {read,write,remove};
+ function read(){let key,plain;try{if(!inventory().some(x=>x.p===file))return;const bytes=fs.readFileSync(file);need(bytes.length>34&&bytes.subarray(0,4).equals(MAGIC));const len=bytes.readUInt16BE(4);need(len>0&&len<=4096&&bytes.length>34+len);const wrapped=bytes.subarray(6,6+len),text=safe.decryptString(wrapped);need(/^[A-Za-z0-9_-]{43}$/.test(text));key=Buffer.from(text,'base64url');need(key.length===32&&key.toString('base64url')===text);const dec=crypto.createDecipheriv('aes-256-gcm',key,bytes.subarray(6+len,18+len));dec.setAAD(aad);dec.setAuthTag(bytes.subarray(18+len,34+len));plain=Buffer.concat([dec.update(bytes.subarray(34+len)),dec.final()]);const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(plain));return before===undefined?record(value,b.channelId):olderRecord(value,b.channelId,before);}catch{remove();}finally{key?.fill(0);plain?.fill(0);}}
+ function write(r,current){let key,plain,fd,tmp;try{r=before===undefined?record(r,b.channelId):olderRecord(r,b.channelId,before);const files=inventory();key=crypto.randomBytes(32);const wrapped=safe.encryptString(key.toString('base64url'));need(Buffer.isBuffer(wrapped)&&wrapped.length>0&&wrapped.length<=4096);const head=Buffer.alloc(6);MAGIC.copy(head);head.writeUInt16BE(wrapped.length,4);const nonce=crypto.randomBytes(12);plain=Buffer.from(JSON.stringify(r));const enc=crypto.createCipheriv('aes-256-gcm',key,nonce);enc.setAAD(aad);const encrypted=Buffer.concat([enc.update(plain),enc.final()]),bytes=Buffer.concat([head,wrapped,nonce,enc.getAuthTag(),encrypted]);need(bytes.length<=MAXFILE);current();tmp=path.join(d,'.'+id+'.'+crypto.randomBytes(16).toString('hex')+'.tmp');fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;current();if(files.length>=MAXFILES&&!files.some(x=>x.p===file)){const victim=files.sort((a,b)=>a.time-b.time||a.p.localeCompare(b.p))[0].p;exactFile(victim);fs.unlinkSync(victim);}if(fs.existsSync(file))exactFile(file);fs.renameSync(tmp,file);tmp=undefined;try{current();}catch(e){remove();throw e;}}catch{}finally{if(fd!==undefined)fs.closeSync(fd);if(tmp&&fs.existsSync(tmp)){exactFile(tmp);fs.unlinkSync(tmp);}key?.fill(0);plain?.fill(0);}}
+ function touch(current){try{current();inventory();if(fs.existsSync(file)){exactFile(file);const now=new Date();fs.utimesSync(file,now,now);}}catch{}}
+ return {read,write,remove,touch};
 }
 async function bounded(r){need(r.body);const reader=r.body.getReader(),chunks=[];let size=0;try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;need(size<=MAX);chunks.push(Buffer.from(value));}return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}}
 function binding(b){need(b&&uuid(b.profileId)&&uuid(b.tabId)&&uuid(b.channelId)&&seq(b.accountId,1)&&seq(b.documentGeneration)&&seq(b.serverEpoch)&&b.session);const u=new URL(b.origin),f=new URL(b.frameURL);need(u.origin===b.origin&&u.protocol==='https:'&&f.origin===u.origin&&f.pathname==='/messenger/'&&f.searchParams.getAll('channel').length===1&&f.searchParams.get('channel')===b.channelId&&!f.hash);return {...b};}
-function createHistoryBroker({privateRoot,safeStorage,capture,fetcher=fetch,onSessionDenied=()=>{}}){
+function createHistoryBroker({privateRoot,safeStorage,capture,fetcher=fetch,onSessionDenied=()=>{},before}){
+ need(before===undefined||seq(before,1));
  let generation=0;return Object.freeze({cancel(){generation++;},async read(){
  const g=++generation;let b,cookie,s;
  try{
   b=binding(capture());const current=()=>{const c=binding(capture());need(g===generation&&Object.keys(b).every(k=>b[k]===c[k]));};
   const check=async()=>{current();const c=await getSessionCookie(b.session,b.origin);current();need(c&&c.value===cookie?.value);};
   cookie=await getSessionCookie(b.session,b.origin);current();if(!cookie){onSessionDenied();return;}
-  async function get(route){await check();const r=await fetcher(b.origin+BASE+route,{method:'GET',headers:{Cookie:'__Host-phara_session='+cookie.value,'X-Phara-Account':String(b.accountId),Accept:'application/json','Cache-Control':'no-store','Accept-Encoding':'identity'},credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});try{await check();if(r.status!==200){await r.body?.cancel().catch(()=>{});if(r.status===401)onSessionDenied();if([401,403,404].includes(r.status))s?.remove();throw Object.assign(Error('http'),{status:r.status});}need(r.headers.get('cache-control')==='no-store');const result=await bounded(r);await check();return result;}catch(e){await r.body?.cancel().catch(()=>{});throw e;}}
-  const session=await get('/session');need(session.accountId===b.accountId&&uuid(session.serverScope)&&Array.isArray(session.capabilities));
+  let identity;
+  function denyChannel(){if(identity)try{purgeChannel(privateRoot,b,identity.serverScope);}catch{}}
+  async function get(route,conditional){
+   await check();const r=await fetcher(b.origin+BASE+route,{method:'GET',headers:{Cookie:'__Host-phara_session='+cookie.value,'X-Phara-Account':String(b.accountId),Accept:'application/json','Cache-Control':'no-store','Accept-Encoding':'identity',...(conditional?.tag?{'If-None-Match':conditional.tag}:{})},credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
+   try{await check();
+    if(r.status===304&&conditional){let empty=!r.body;if(r.body){const reader=r.body.getReader();try{const x=await reader.read();empty=x.done===true&&(x.value===undefined||x.value.byteLength===0);}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}}await check();if(!conditional.tag||r.headers.get('etag')!==conditional.tag||r.headers.get('cache-control')!=='no-store'||!empty){s?.remove();throw Error('history-invalid-304');}return {unchanged:true,etag:conditional.tag};}
+    if(r.status!==200){await r.body?.cancel().catch(()=>{});if(r.status===401)onSessionDenied();if([401,403,404].includes(r.status))denyChannel();throw Object.assign(Error('http'),{status:r.status});}
+    need(r.headers.get('cache-control')==='no-store');const result=await bounded(r);await check();return conditional?{value:result,etag:r.headers.get('etag')}:result;
+   }catch(e){await r.body?.cancel().catch(()=>{});throw e;}
+  }
+  const session=await get('/session');need(session.accountId===b.accountId&&uuid(session.serverScope)&&Array.isArray(session.capabilities));identity=session;
   const ch='/channels/'+b.channelId;
   async function access(ids){const a=await get(ch+'/cache-access'+(ids?.length?'?ids='+ids.join(','):''));need(a.accountId===b.accountId&&a.serverScope===session.serverScope&&a.channelId===b.channelId&&typeof a.membershipProof==='string'&&/^[a-zA-Z0-9_-]{43}$/.test(a.membershipProof)&&Array.isArray(a.statuses));return a;}
   let grant;try{grant=await access();}catch(e){if([401,403,404].includes(e.status))try{purgeChannel(privateRoot,b,session.serverScope);}catch{}throw e;}need(grant.statuses.length===0);
-  try{s=store(privateRoot,safeStorage,b,session.serverScope,grant.membershipProof);}catch{return;}
-  const initial=s.read();let next,source='snapshot';
-  if(initial){
+  try{s=store(privateRoot,safeStorage,b,session.serverScope,grant.membershipProof,before);}catch{return;}
+  const initial=s.read();let next,source='snapshot',oldTag;
+  if(before!==undefined){
+   const page=await get(ch+'/messages?before='+before+'&limit=50',{tag:initial?.etag});
+   if(page.unchanged){need(initial);next=initial.record;oldTag=initial.etag;source='older-304';}else{next=snapshot(page.value,b.channelId);need(next.messages.every(m=>m.messageSeq<before));oldTag=page.etag;source='older-200';if(typeof oldTag!=='string'||!historyTag.test(oldTag)){s.remove();return;}}
+  }else if(initial){
    let cursor=initial.cursor,pages=[],reset=false;
    for(let i=0;i<4;i++){
     let p;try{p=await get(ch+'/events?after='+cursor+'&limit=100');}catch(e){if(e.status!==409)throw e;reset=true;break;}
@@ -108,12 +126,12 @@ function createHistoryBroker({privateRoot,safeStorage,capture,fetcher=fetch,onSe
    if(reset){await check();s.remove();}
   }
   if(!next){next=snapshot(await get(ch+'/messages?limit=50'),b.channelId);}
-  const final=await access(next.messages.map(m=>m.id));if(final.membershipProof!==grant.membershipProof){s.remove();return;}
+  const final=await access(next.messages.map(m=>m.id));if(final.membershipProof!==grant.membershipProof){denyChannel();return;}
   const statuses=new Map();need(final.statuses.length===next.messages.length);
   for(const x of final.statuses){need(shape(x,['messageId','receiptSummary'],['receiptToken'])&&uuid(x.messageId)&&!statuses.has(x.messageId)&&summary(x.receiptSummary));if(x.receiptToken!==undefined)need(typeof x.receiptToken==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x.receiptToken));statuses.set(x.messageId,x);}
   const messages=next.messages.map(m=>{const x=statuses.get(m.id);need(x&&(m.authorId===b.accountId?x.receiptToken===undefined:typeof x.receiptToken==='string'));return {...m,receiptSummary:x.receiptSummary,...(x.receiptToken===undefined?{}:{receiptToken:x.receiptToken})};});
-  const finalSession=await get('/session');if(finalSession.accountId!==b.accountId||finalSession.serverScope!==session.serverScope){s.remove();return;}await check();s.write(next,current);await check();
-  return {page:{messages,serverCursor:next.cursor,more:next.more,...(next.more?{before:messages[0]?.messageSeq}:{})},source,serverScope:session.serverScope,accountId:b.accountId,channelId:b.channelId};
+  const finalSession=await get('/session');if(finalSession.accountId!==b.accountId||finalSession.serverScope!==session.serverScope){s.remove();return;}await check();if(before===undefined)s.write(next,current);else if(source==='older-304')s.touch(current);else s.write({etag:oldTag,record:next},current);await check();
+  return {page:{messages,serverCursor:next.cursor,more:next.more,...(next.more?{before:messages[0]?.messageSeq}:{})},source,serverScope:session.serverScope,accountId:b.accountId,channelId:b.channelId,...(before===undefined?{}:{before})};
  }catch{return undefined;}
  }});
 }

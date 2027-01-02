@@ -1,5 +1,5 @@
 import {androidMemberListPort,readAndroidMemberList} from "./android-member-list-cache.js";
-import {androidHistoryPort,readAndroidHistory} from "./android-history-cache.js";
+import {androidHistoryPort,readAndroidHistory,readAndroidOlderHistory} from "./android-history-cache.js";
 import {sameChannelAuthority,validChannelAuthority,type Channel,type Person,type Preferences,type Session} from "./model.js";
 import {historyPage,sequence,UUID,type HistoryPage} from "./message-model.js";
 import {ATTACHMENT_CAPABILITY,IMAGE_CAPABILITY,MAX_ATTACHMENT_BYTES} from "./attachment-model.js";
@@ -45,17 +45,22 @@ export class MessengerAPI {
     try{
       this.historyFlights.add(flight);
       // Native bridge chooses exact selected channel and current host identity.
-      // No guest-supplied route, cursor or body; both hosts share this result fence.
-      if(before===undefined&&typeof window!=="undefined"){
-        const native=(window as Window&{pharaMessengerHistoryCache?:{read:()=>Promise<unknown>}}).pharaMessengerHistoryCache;
+      // Recent history uses replay; older history only passes a checked numeric
+      // before sequence, not a URL, renderer body, identity or membership.
+      if(typeof window!=="undefined"){
+        const native=(window as Window&{pharaMessengerHistoryCache?:{read:()=>Promise<unknown>;readOlder?:(before:number)=>Promise<unknown>}}).pharaMessengerHistoryCache;
         const android=androidHistoryPort();
-        if(native&&typeof native.read==="function"||android){
-          let result:unknown;try{result=await (native&&typeof native.read==="function"?native.read():readAndroidHistory(android!,signal));}catch{/* ordinary authorized route remains available */}
+        const read=before===undefined?(native&&typeof native.read==="function"?()=>native.read():android?()=>readAndroidHistory(android,signal):undefined)
+          :(native&&typeof native.readOlder==="function"?()=>native.readOlder!(before):android?()=>readAndroidOlderHistory(android,before,signal):undefined);
+        if(read){
+          let result:unknown;try{result=await read();}catch{/* ordinary authorized route remains available */}
           current();
           if(result&&typeof result==="object"){
-            const v=result as {accountId?:unknown;serverScope?:unknown;channelId?:unknown;source?:unknown;page?:unknown};
-            if(v.accountId===bound.accountId&&v.serverScope===bound.serverScope&&v.channelId===flight.channel.id&&(v.source==="snapshot"||v.source==="replay")){
-              try{const page=historyPage(v.page as HistoryPage,flight.channel.id);if(!page.messages.some(m=>m.threadRootId)){current();return page;}}catch{/* malformed bridge response: ordinary request */}
+            const v=result as {accountId?:unknown;serverScope?:unknown;channelId?:unknown;source?:unknown;before?:unknown;page?:unknown};
+            const matching=before===undefined?(v.source==="snapshot"||v.source==="replay")&&v.before===undefined:
+              (v.source==="older-200"||v.source==="older-304")&&v.before===before;
+            if(v.accountId===bound.accountId&&v.serverScope===bound.serverScope&&v.channelId===flight.channel.id&&matching){
+              try{const page=historyPage(v.page as HistoryPage,flight.channel.id);if(!page.messages.some(m=>m.threadRootId||before!==undefined&&m.messageSeq>=before)){current();return page;}}catch{/* malformed bridge response: ordinary request */}
             }
           }
         }

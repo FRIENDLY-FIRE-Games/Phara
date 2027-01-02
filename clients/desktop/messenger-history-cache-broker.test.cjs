@@ -14,11 +14,11 @@ function fixture(t){
  const fetcher=async(url,o)=>{const u=new URL(url);assert.equal(u.origin,origin);assert.equal(o.method,'GET');assert.equal(o.headers.Cookie,'__Host-phara_session='+cookie);list.push(u.pathname+u.search);if(hook)await hook(u);
   if(u.pathname===base+'/session')return json({accountId:7,serverScope:scope,capabilities:['receipts-v1']});
   if(u.pathname===ch+'/cache-access'){if(mode==='deny')return new Response(null,{status:403});if(mode==='old')return new Response(null,{status:404});let ids=u.searchParams.get('ids')?.split(',')??[];return json({accountId:7,serverScope:scope,channelId,membershipProof:proof,statuses:ids.map(messageId=>({messageId,receiptSummary:{expectedRecipientCount:1,deliveredCount:0,readCount:0,reactions:[]},receiptToken:token}))});}
-  if(u.pathname===ch+'/messages')return json({messages:snapshot,serverCursor:cursor,more:false});
+  if(u.pathname===ch+'/messages'){const before=u.searchParams.get('before');if(before!==null){const value={messages:snapshot.filter(m=>m.messageSeq<Number(before)),serverCursor:cursor,more:false};const etag='"phara-history-v1-'+crypto.createHash('sha256').update(before+JSON.stringify(value)).digest('hex')+'"';if(mode==='wrong304')return new Response(null,{status:304,headers:{etag:'"phara-history-v1-'+'f'.repeat(64)+'"','cache-control':'no-store'}});if(o.headers['If-None-Match']===etag)return new Response(null,{status:304,headers:{etag,'cache-control':'no-store'}});return new Response(JSON.stringify(value),{headers:{etag,'cache-control':'no-store'}});}return json({messages:snapshot,serverCursor:cursor,more:false});}
   if(u.pathname===ch+'/events'){if(mode==='transient')return new Response(null,{status:503});if(mode==='reset')return new Response(null,{status:409});return json({events,cursor,more:false});}
   throw Error('unexpected route');
  };
- return {root,list,open:()=>createHistoryBroker({privateRoot:root,safeStorage,capture:()=>b,fetcher}),proof:v=>proof=v,mode:v=>mode=v,cookie:v=>cookie=v,token:v=>token=v,update:(s,c,e)=>{snapshot=s;cursor=c;events=e;},bind:v=>b={...b,...v},hook:v=>hook=v,files(){const d=path.join(root,'messenger-history-v1');return fs.existsSync(d)?fs.readdirSync(d).map(n=>path.join(d,n)):[];}};
+ return {root,list,open:(before)=>createHistoryBroker({privateRoot:root,safeStorage,capture:()=>b,fetcher,before}),proof:v=>proof=v,mode:v=>mode=v,cookie:v=>cookie=v,token:v=>token=v,update:(s,c,e)=>{snapshot=s;cursor=c;events=e;},bind:v=>b={...b,...v},hook:v=>hook=v,files(){const d=path.join(root,'messenger-history-v1');return fs.existsSync(d)?fs.readdirSync(d).map(n=>path.join(d,n)):[];}};
 }
 test('snapshot persists encrypted, restart delta-only with fresh receipt tokens and status',async t=>{
  const f=fixture(t),a=await f.open().read();assert.equal(a.source,'snapshot');assert.equal(a.page.messages[0].receiptToken,'C'.repeat(43));assert.equal(f.files().length,1);const disk=fs.readFileSync(f.files()[0]);for(const x of ['private synthetic text','X'.repeat(43),'C'.repeat(43),'A'.repeat(43),scope,origin])assert.equal(disk.includes(Buffer.from(x)),false);
@@ -45,4 +45,25 @@ test('transient replay preserves encrypted baseline and explicit reset fetches s
  f.mode('transient');const start=f.list.length;assert.equal(await f.open().read(),undefined);assert.deepEqual(fs.readFileSync(file),before);assert.ok(!f.list.slice(start).includes(ch+'/messages?limit=50'));
  f.mode('normal');assert.equal((await f.open().read()).source,'replay');
  f.mode('reset');assert.equal((await f.open().read()).source,'snapshot');
+});
+test('older page has isolated bounded durable ETag, fresh tokens, and current membership purge',async t=>{
+ const f=fixture(t);assert.equal((await f.open().read()).source,'snapshot');
+ let a=await f.open(3).read();assert.equal(a.source,'older-200');assert.equal(a.before,3);assert.equal(a.page.messages[0].receiptToken,'C'.repeat(43));assert.equal(f.files().length,2);
+ f.token('D'.repeat(43));a=await f.open(3).read();assert.equal(a.source,'older-304');assert.equal(a.page.messages[0].receiptToken,'D'.repeat(43));assert.equal(f.files().length,2);
+ const empty=await f.open(1).read();assert.equal(empty.source,'older-200');assert.equal(empty.page.messages.length,0);assert.equal(f.files().length,3);
+ assert.throws(()=>f.open(0));assert.throws(()=>f.open('3'));assert.throws(()=>f.open(Number.MAX_SAFE_INTEGER+1));
+ f.mode('deny');assert.equal(await f.open(3).read(),undefined);assert.equal(f.files().length,0);
+});
+test('older page conditional requires exact live 304; change in representation refetches only that page',async t=>{
+ const f=fixture(t);await f.open(4).read();f.mode('wrong304');assert.equal(await f.open(4).read(),undefined);assert.equal(f.files().length,0);
+ f.mode('normal');assert.equal((await f.open(4).read()).source,'older-200');f.update([msg(other,2,'changed old message')],2,[]);const a=await f.open(4).read();assert.equal(a.source,'older-200');assert.deepEqual(a.page.messages.map(m=>m.id),[other]);
+ for(let before=5;before<24;before++)assert.equal((await f.open(before).read()).source,'older-200');assert.ok(f.files().length<=16);
+});
+
+test('older IPC admits one positive numeric before only, never URL, payload or arbitrary args',async()=>{
+ const {registerHistoryRead}=require('./messenger-history-cache-native.cjs'),handlers=new Map();let calls=0;
+ registerHistoryRead({enabled:true,ipcMain:{handle:(k,v)=>handlers.set(k,v)},guest:()=>{calls++;throw Error('fixture guest denied');}});
+ const older=handlers.get('phara:messenger-history-older-read'),recent=handlers.get('phara:messenger-history-read');
+ for(const args of [[],[0],[-1],[1.5],['123'],[Number.NaN],[Number.MAX_SAFE_INTEGER+1],[5,'/api/foreign'],[{before:5}]])assert.equal(await older({},...args),undefined);
+ assert.equal(await recent({},5),undefined);assert.equal(calls,0);assert.equal(await older({},5),undefined);assert.equal(calls,1);
 });
