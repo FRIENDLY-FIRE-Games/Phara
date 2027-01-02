@@ -69,6 +69,42 @@ func TestHistoryConditionalExactRepresentation(t *testing.T) {
 	}
 }
 
+func TestOlderHistoryBodyConditionalExactRepresentation(t *testing.T) {
+	s := Server{ReceiptKey: bytes.Repeat([]byte{9}, 32)}
+	cap := platform.Capability{ServerScope: platform.RandomID(), Subject: 1, SessionID: platform.RandomID(), SessionEpoch: 1, Permissions: []string{"messenger:access"}}
+	ch := platform.RandomID()
+	page := MessagePage{Messages: []Message{{ID: platform.RandomID(), ChannelID: ch, Seq: 2, AuthorID: 1, Version: 1, SchemaVersion: 1, Body: json.RawMessage(`{"type":"doc","content":[{"type":"paragraph"}]}`), ReceiptToken: "first", ReceiptSummary: &ReceiptSummary{}}}, MembershipID: 2, ServerCursor: 3}
+	path := "/api/messenger/v1/channels/"+ch+"/messages?before=10&limit=50"
+	call := func(c platform.Capability, p MessagePage, route, tag string, opt bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, route, nil)
+		if opt { r.Header.Set("X-Phara-History-Body-Cache", "1") }
+		if tag != "" { r.Header.Set("If-None-Match", tag) }
+		w := httptest.NewRecorder()
+		s.writeHistoryPage(w, r, c, ch, 10, 50, p)
+		return w
+	}
+	first := call(cap, page, path, "", true)
+	tag := first.Header().Get("ETag")
+	if first.Code != 200 || !strings.HasPrefix(tag, `"phara-history-body-v1-`) || first.Header().Get("X-Phara-History-Cursor") != "3" {t.Fatal("missing older body validator")}
+	changed := page
+	changed.Messages = append([]Message(nil), page.Messages...)
+	changed.ServerCursor = 8
+	changed.Messages[0].ReceiptToken = "second"
+	changed.Messages[0].ReceiptSummary = &ReceiptSummary{ExpectedRecipientCount: 1}
+	if w := call(cap, changed, path, tag, true); w.Code != 304 || w.Body.Len() != 0 || w.Header().Get("ETag") != tag || w.Header().Get("X-Phara-History-Cursor") != "8" {t.Fatal("cursor/receipt-only update resent old body")}
+	if w := call(cap, changed, path, tag, false); w.Code != 200 || !strings.HasPrefix(w.Header().Get("ETag"), `"phara-history-v1-`) || w.Header().Get("X-Phara-History-Cursor") != "" {t.Fatal("ordinary history protocol changed")}
+	for _, route := range []string{"/", path+"&other=1", path+"&limit=50", strings.Replace(path,"before=10&limit=50","limit=50&before=10",1)} {
+		if w := call(cap, changed, route, tag, true); w.Code != 200 || w.Header().Get("X-Phara-History-Cursor") != "" {t.Fatal("unsupported selector got older validator")}
+	}
+	for _, mutate := range []func(*MessagePage){func(p *MessagePage){p.MembershipID++},func(p *MessagePage){p.More=true},func(p *MessagePage){p.Before=2},func(p *MessagePage){p.Messages[0].Version++},func(p *MessagePage){p.Messages[0].PlainText="different"}} {
+		p := changed;p.Messages = append([]Message(nil), changed.Messages...);mutate(&p)
+		if w := call(cap, p, path, tag, true); w.Code!=200||w.Header().Get("ETag")==tag {t.Fatal("changed bodies or membership reused stale validator")}
+	}
+	for _, mutate := range []func(*platform.Capability){func(c *platform.Capability){c.Subject++},func(c *platform.Capability){c.SessionEpoch++},func(c *platform.Capability){c.SessionID=platform.RandomID()}} {
+		c:=cap;mutate(&c);if w:=call(c,changed,path,tag,true);w.Code!=200||w.Header().Get("ETag")==tag {t.Fatal("older validator crossed account/session")}
+	}
+}
+
 func TestHistoryConditionalCurrentMembershipHTTP(t *testing.T) {
 	dsn := os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL")
 	if dsn == "" {
@@ -134,10 +170,11 @@ func TestHistoryConditionalCurrentMembershipHTTP(t *testing.T) {
 	if err = store.ChangeMember(ctx, 1, room.ID, 2, true); err != nil {
 		t.Fatal(err)
 	}
-	call := func(ticket string, account int64, query, tag string) *httptest.ResponseRecorder {
+	call := func(ticket string, account int64, query, tag string, opt ...bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, "/api/messenger/v1/channels/"+room.ID+"/messages"+query, nil)
 		r.Header.Set("X-Phara-Capability", ticket)
 		r.Header.Set("X-Phara-Account", fmt.Sprint(account))
+		if len(opt) == 1 && opt[0] { r.Header.Set("X-Phara-History-Body-Cache", "1") }
 		if tag != "" {
 			r.Header.Set("If-None-Match", tag)
 		}
@@ -179,9 +216,19 @@ func TestHistoryConditionalCurrentMembershipHTTP(t *testing.T) {
 	if next := read(call(secondTicket, 2, "?limit=50", current), 2); next == current {
 		t.Fatal("new session/epoch reused validator")
 	}
+	olderQuery := fmt.Sprintf("?before=%d&limit=50", b.Seq+1)
+	olderFirst := call(memberTicket, 2, olderQuery, "", true)
+	olderTag := read(olderFirst, 2)
+	olderCursor := olderFirst.Header().Get("X-Phara-History-Cursor")
+	if !strings.HasPrefix(olderTag, `"phara-history-body-v1-`) || olderCursor == "" {t.Fatal("older opt-in not active")}
+	newer := send("newer than older page")
+	if w := call(memberTicket, 2, olderQuery, olderTag, true); w.Code!=304||w.Body.Len()!=0||w.Header().Get("X-Phara-History-Cursor")==olderCursor {t.Fatal("new unrelated traffic resent older body")}
+	if w := call(outsiderTicket, 3, olderQuery, olderTag, true);w.Code!=404||w.Header().Get("ETag")!="" {t.Fatal("older conditional bypass")}
+	if err=store.DeleteMessage(ctx,owner,room.ID,newer.ID,newer.Version);err!=nil {t.Fatal(err)}
 	if err = store.HideMessage(ctx, member, room.ID, a.ID); err != nil {
 		t.Fatal(err)
 	}
+	if w:=call(memberTicket,2,olderQuery,olderTag,true);w.Code!=200||w.Header().Get("ETag")==olderTag {t.Fatal("hidden older body reused old validator")}
 	hidden := read(call(memberTicket, 2, "?limit=50", current), 1)
 	if hidden == current {
 		t.Fatal("hidden unchanged")

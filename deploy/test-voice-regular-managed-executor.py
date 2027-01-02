@@ -18,7 +18,7 @@ class ManagedExecutor(unittest.TestCase):
         m.CONFIG=self.root/'config.json';m.CONFIG.write_bytes(b'{}')
         for d in (self.root,m.STAGE):
             for name in ('compose.yaml','compose.messenger.yaml'):(d/name).write_bytes((str(d)+name).encode())
-        self.old={'release':'a'*64,'image':'sha256:'+'b'*64,'messenger':'9'*64,'messengerMounts':[],'schema':{'workspace':72,'messenger':11},
+        self.old={'release':'a'*64,'image':'sha256:'+'b'*64,'messenger':'9'*64,'messengerMounts':[],'schema':{'workspace':74,'messenger':13},
                   'anchors':{s:{'id':str(i)*64,'image':'sha256:'+'a'*64,'mounts':[],'networks':['phara_default'],'ports':{}} for i,s in enumerate(m.OTHER,1)}}
         self.release='c'*64;self.image='sha256:'+'d'*64;self.sfu='7'*64;self.current='8'*64;self.baseline='6'*64
         self.v={'PHARA_REGULAR_VOICE_CONTROL_IP':'172.29.244.2'}
@@ -103,10 +103,16 @@ class ManagedExecutor(unittest.TestCase):
         self.assertNotIn('halt',self.trace())
     def test_old_or_partial_schema_marker_refuses_before_mutation(self):
         enabled=m.marker('enabled')
-        for pin in ({'workspace':72,'messenger':10},{'workspace':72,'messenger':12},{'workspace':71,'messenger':9},{'workspace':72,'messenger':9},{'workspace':71,'messenger':10},{'workspace':73,'messenger':10}):
+        for pin in ({'workspace':72,'messenger':11},{'workspace':73,'messenger':13},{'workspace':74,'messenger':12},{'workspace':75,'messenger':13},{'workspace':74,'messenger':True},{'workspace':72,'messenger':10},{'workspace':72,'messenger':12},{'workspace':71,'messenger':9},{'workspace':72,'messenger':9},{'workspace':71,'messenger':10},{'workspace':73,'messenger':10}):
             with self.subTest(pin=pin):
                 raw=m.canonical(dict(self.old,schema=pin));enabled.write_bytes(raw);self.log.clear()
-                with self.assertRaisesRegex(m.Refusal,'numbered-schema-maintenance-required'):self.drain()
+                # A non-integer schema is rejected by the exact source gate
+                # before its mismatch predicate is reached. Both denial paths
+                # must preserve the marker and perform no host mutation.
+                if type(pin['messenger']) is not int:
+                    with self.assertRaisesRegex(ValueError,'invalid enabled schema pin'):self.drain()
+                else:
+                    with self.assertRaisesRegex(m.Refusal,'numbered-schema-maintenance-required'):self.drain()
                 self.assertEqual(m.markers(),['enabled']);self.assertEqual(m.smallfile(enabled,0o600),raw)
                 self.assertFalse(any(x in self.trace() for x in ('ledger','halt','recreate','docker','compose')))
     def test_exact_drain_and_new_voice_commit(self):

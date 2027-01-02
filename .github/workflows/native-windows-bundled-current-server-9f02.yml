@@ -1,0 +1,93 @@
+name: Dev check - exact current server and Windows bundled cache inputs
+on:
+  push:
+    branches: [dev-check/native-windows-bundled-current-server-9f02]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: phara-native-windows-bundled-current-server-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-bundled-current-server:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-windows-bundled-current-server-9f02'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PHARA_BUNDLED_UI: '1'
+      PHARA_MODE1_CURRENT_FIXTURE: '1'
+      PHARA_MODE1_EXPECT_DELTA: '0'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: 9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c
+          path: server-under-test
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Actual deployed 74/13 backend artifact with exact bundled UI inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          server=9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$server" "$GITHUB_SHA"
+          test "$(git -C server-under-test rev-parse HEAD)" = "$server"
+          test "$(git -C server-under-test rev-parse HEAD^{tree})" = 447437cb5eb8c2c9c35f3ef5460ddd14a78dcc3322c266ffb10649422b7c9435
+          work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+          # Exact original official build-only run artifact. The corresponding
+          # release was later manually activated; this test does not deploy it.
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18410561468" | jq -e --arg sha "$server" '.id==18410561468 and .workflow_run.id==53161331925 and .workflow_run.head_sha==$sha and .digest=="sha256:106585ed6de798e4164e8ad713df3dee940814f60dab3eec6decba5764e70533" and .expired==false' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18410561468/zip" > "$work/images.zip"
+          echo "106585ed6de798e4164e8ad713df3dee940814f60dab3eec6decba5764e70533  $work/images.zip" | sha256sum -c -
+          python3 - "$work" <<'PY'
+          import pathlib,sys,zipfile,hashlib
+          p=pathlib.Path(sys.argv[1]); hashes={'phara-image.tar.gz':'410962fd9ce23a46ad25427afe87b4b3ae93f774f9731757ce019a81ab2a0196','phara-backup-image.tar.gz':'4ae68fcdf49a88e8bbce898eb0eaa183252073e49a846b7536aab20decb38f6e'}
+          with zipfile.ZipFile(p/'images.zip') as z:
+              assert sorted(z.namelist())==sorted(hashes)
+              for name,want in hashes.items():
+                  h=hashlib.sha256();info=z.getinfo(name);assert not info.is_dir() and 0<info.file_size<1024*1024*1024
+                  with z.open(info) as r,(p/name).open('xb') as f:
+                      while data:=r.read(1024*1024):h.update(data);f.write(data)
+                  assert h.hexdigest()==want
+          PY
+          if docker image inspect "phara:$server" >/dev/null 2>&1 || docker image inspect phara:ci >/dev/null 2>&1;then exit 2;fi
+          docker image load -i "$work/phara-image.tar.gz"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "phara:$server")" = "$server"
+          image=$(docker image inspect --format '{{.Id}}' "phara:$server")
+          case "$image" in sha256:9fcf9a58f058637a73b7b83d4c32a5b2f6349ad92975c19a0f9d7fe9fe439597|sha256:5c12a4429fd8f33cfd60d80af16c5e33f050c6d5fe86660962cca7cc9ecd9828) ;; *) exit 1;; esac
+          docker image tag "$image" phara:ci
+          docker image rm "phara:$server"
+          postgres=postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+          docker pull "$postgres"
+          docker tag "$postgres" postgres:17.12
+          test "$(docker image inspect --format '{{.Id}}' "$postgres")" = "$(docker image inspect --format '{{.Id}}' postgres:17.12)"
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix web run build
+          node web/stage-native-ui.mjs desktop
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          npm --prefix deploy/load ci --no-audit --no-fund
+          electron=$(node -p 'require("./clients/desktop/node_modules/electron")')
+          test -x "$electron"
+          sandbox="$(dirname "$electron")/chrome-sandbox"
+          if [[ -f "$sandbox" ]];then sudo chown root:root "$sandbox";sudo chmod 4755 "$sandbox";fi
+          if ! command -v certutil >/dev/null || ! command -v xvfb-run >/dev/null;then sudo apt-get update;sudo apt-get install -y --no-install-recommends libnss3-tools xvfb xauth;fi
+          xvfb-run -a "$electron" --version
+      - name: Verify authenticated task cache against real server, restart and revoke
+        run: |
+          set -euo pipefail
+          log=$(mktemp);trap 'rm -f -- "$log"' EXIT
+          bash deploy/load/native-windows-bundled-current-server-9f02.sh | tee "$log"
+          grep -F 'PASS actual 74/13 Workspace and Messenger with exact bundled UI inputs; Linux no native cache bridge' "$log"
+          grep -F 'PASS real backend broker phase initial (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS real backend broker phase restart (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS real backend broker phase changed (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS real backend broker phase revoked (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS actual official 9f02 74/13 backend, bundled transport, authorized cache 200/304 across process restart, change and revoke' "$log"

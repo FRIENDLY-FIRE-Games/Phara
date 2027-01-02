@@ -1,4 +1,4 @@
-import importlib.util,json,pathlib,shutil,sys,tempfile,unittest
+import hashlib,importlib.util,json,pathlib,shutil,sys,tempfile,unittest
 from unittest.mock import Mock,patch
 spec=importlib.util.spec_from_file_location('schema_runner',pathlib.Path(__file__).with_name('schema-maintenance-runner.py'))
 m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
@@ -28,8 +28,11 @@ class Runner(unittest.TestCase):
     def test_unregistered_transition_no_docker_no_marker(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td).resolve();private=root/'.schema-maintenance';private.mkdir();stage=root/'.release.fixture';(stage/'deploy').mkdir(parents=True)
-            for name in ('schema-maintenance-source.py','schema-maintenance-registry.py','release-schema-gate.py','release-schema-transition-review.py'):
+            for name in ('schema-maintenance-source.py','schema-maintenance-registry.py','release-schema-transition-review.py'):
                 shutil.copyfile(pathlib.Path(__file__).with_name(name),stage/'deploy'/name)
+            historical=pathlib.Path(__file__).with_name('schema-guards')/'historical-72-11-release-schema-gate.py'
+            self.assertEqual(hashlib.sha256(historical.read_bytes()).hexdigest(),'fa1533a609c2879c54697082a7dd7ba307093be86a69a134b73367b0a8e8e2c8')
+            shutil.copyfile(historical,stage/'deploy/release-schema-gate.py')
             # Preserve the historical M072/M010 source registration test on its historical staged target.
             gate=stage/'deploy/release-schema-gate.py';gate.write_text(gate.read_text().replace("CURRENT={'workspace':72,'messenger':11}","CURRENT={'workspace':72,'messenger':10}"))
             target='a'*64;record={'targetRelease':target,'targetSchema':{'workspace':72,'messenger':10},'oldSchema':{'workspace':71,'messenger':10}}
@@ -44,8 +47,11 @@ class Runner(unittest.TestCase):
     def test_m011_registered_incomplete_stage_refuses_before_docker_and_marker(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td).resolve();private=root/'.schema-maintenance';private.mkdir();stage=root/'.release.fixture';(stage/'deploy').mkdir(parents=True)
-            for name in ('schema-maintenance-source.py','schema-maintenance-registry.py','release-schema-gate.py','release-schema-transition-review.py'):
+            for name in ('schema-maintenance-source.py','schema-maintenance-registry.py','release-schema-transition-review.py'):
                 shutil.copyfile(pathlib.Path(__file__).with_name(name),stage/'deploy'/name)
+            historical=pathlib.Path(__file__).with_name('schema-guards')/'historical-72-11-release-schema-gate.py'
+            self.assertEqual(hashlib.sha256(historical.read_bytes()).hexdigest(),'fa1533a609c2879c54697082a7dd7ba307093be86a69a134b73367b0a8e8e2c8')
+            shutil.copyfile(historical,stage/'deploy/release-schema-gate.py')
             target='a'*64;record={'targetRelease':target,'targetSchema':{'workspace':72,'messenger':11},'oldSchema':{'workspace':72,'messenger':10}}
             raw=m.canonical(record);p=private/'approved-plan.json';p.write_bytes(raw);p.chmod(0o400)
             with patch.object(m,'ROOT',root),patch.object(m,'PRIVATE',private),patch.object(m,'MARKER',root/'.schema-maintenance.transition'),patch.object(m,'docker',side_effect=AssertionError('unexpected Docker')),patch.object(m,'run',side_effect=AssertionError('unexpected command')):

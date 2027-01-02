@@ -82,6 +82,12 @@ class TestTransition(unittest.TestCase):
     def test_no_unsafe_marker_or_target(self):
         old=record();v=voice(old);t=target(old);raw=m.canonical(old);env=m.enabled_env_receipt(old)
         for modify in (
+            lambda x:x.update(schema={"workspace":72,"messenger":11}),
+            lambda x:x.update(schema={"workspace":73,"messenger":13}),
+            lambda x:x.update(schema={"workspace":74,"messenger":12}),
+            lambda x:x.update(schema={"workspace":75,"messenger":13}),
+            lambda x:x.update(schema={"workspace":74.0,"messenger":13}),
+            lambda x:x.update(schema={"workspace":74,"messenger":True}),
             lambda x:x.update(schema={"workspace":72,"messenger":10}),
             lambda x:x.update(schema={"workspace":72,"messenger":12}),
             lambda x:x.update(schema={"workspace":73,"messenger":11}),

@@ -62,16 +62,19 @@ test("VPS image build and credential-bearing deploy use independent hosted jobs"
   assert.ok(protectedJob.indexOf("BACKUP_SHA  $RUNNER_TEMP")<protectedJob.indexOf("VPS_SSH_KEY:"));
 });
 
-test("transitional 73/13 build-only hold cannot activate deploy or cleanup",()=>{
+test("post-maintenance 74/13 admits only explicit protected main dispatch; cleanup remains held",()=>{
   const deploy=readFileSync(path.join(root,".github/workflows/deploy-vps.yml"),"utf8").replace(/\r\n/g,"\n");
   const b=deploy.indexOf("\n  build:\n"),d=deploy.indexOf("\n  deploy:\n"),c=deploy.indexOf("\n  cleanup-deployment-artifact:\n");
   assert.ok(b>=0&&d>b&&c>d);
   const build=deploy.slice(b,d),protectedJob=deploy.slice(d,c),cleanup=deploy.slice(c);
-  // Exactly one literal job condition in each held job, never a variable,
-  // workflow input, environment approval, success result, or rerun escape.
-  for(const held of [protectedJob,cleanup]){
-    assert.deepEqual(held.match(/^    if:.*$/gm),["    if: ${{ false }}"]);
-  }
+  // No push, implicit dispatch, variable, or environment by itself can reach
+  // production. The previously held schema has been exactly promoted.
+  assert.deepEqual(protectedJob.match(/^    if:.*$/gm),["    if: ${{ github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.same_schema_release == true }}"]);
+  assert.deepEqual(cleanup.match(/^    if:.*$/gm),["    if: ${{ false }}"]);
+  assert.match(deploy,/same_schema_release:\s*\n[^\n]*\n\s*type: boolean\s*\n\s*required: false\s*\n\s*default: false/);
+  assert.match(protectedJob,/environment: production-deploy/);
+  const alignment=protectedJob.indexOf("python3 -B -I deploy/test-controller-alignment-74-13.py");
+  assert.ok(alignment>=0&&alignment<protectedJob.indexOf("VPS_SSH_KEY:"));
   assert.match(build,/^    if: github\.repository == 'FRIENDLY-FIRE-Games\/Phara' && github\.ref == 'refs\/heads\/main'$/m);
   assert.deepEqual(deploy.slice(deploy.indexOf("\njobs:\n")).match(/^  [\w-]+:$/gm),["  build:","  deploy:","  cleanup-deployment-artifact:"]);
   assert.deepEqual(build.match(/retention-days: \d+/g),["retention-days: 3","retention-days: 3"]);

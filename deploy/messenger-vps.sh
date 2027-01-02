@@ -212,10 +212,10 @@ messenger_compose_setup() {
     [[ ! -e .schema-maintenance.transition && ! -L .schema-maintenance.transition && ! -e .schema-maintenance.recovery && ! -L .schema-maintenance.recovery ]] || messenger_fail 'Channel Info must stay off during numbered maintenance.'
     messenger_marker .messenger.enabled || messenger_fail 'Channel Info requires an existing enabled Messenger release.'
     local query exact
-    [[ -f deploy/release-schema-gate.py && ! -L deploy/release-schema-gate.py && $(python3 -B -I deploy/release-schema-gate.py messenger-label) == M011 ]] || messenger_fail 'Channel Info requires reviewed Messenger11.'
+    [[ -f deploy/release-schema-gate.py && ! -L deploy/release-schema-gate.py && $(python3 -B -I deploy/release-schema-gate.py messenger-label) == M013 ]] || messenger_fail 'Channel Info requires reviewed Messenger13.'
     query=$(python3 -B -I deploy/release-schema-gate.py messenger-sql) || messenger_fail 'Channel Info schema pin unavailable.'
-    exact=$("${messenger_active[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' messenger-postgres psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara_messenger_bootstrap -d messenger -c "$query" </dev/null 2>/dev/null) || messenger_fail 'Channel Info exact Messenger11 ledger unavailable.'
-    [[ "$exact" == t ]] || messenger_fail 'Channel Info requires exact live Messenger11.'
+    exact=$("${messenger_active[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' messenger-postgres psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara_messenger_bootstrap -d messenger -c "$query" </dev/null 2>/dev/null) || messenger_fail 'Channel Info exact Messenger13 ledger unavailable.'
+    [[ "$exact" == t ]] || messenger_fail 'Channel Info requires exact live Messenger13.'
   fi
 }
 messenger_scope_check() {

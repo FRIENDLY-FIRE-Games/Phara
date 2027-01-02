@@ -15,6 +15,9 @@ if (!unsignedRelease && hasSigningInputs && !signingNames.every { System.getenv(
 def bundledMode = System.getenv("PHARA_BUNDLED_UI") ?: "0"
 if (!(bundledMode in ["0", "1"])) throw new GradleException("Invalid PHARA_BUNDLED_UI")
 def nativeUI = bundledMode == "1"
+def taskCacheMode = System.getenv("PHARA_ANDROID_TASK_CACHE") ?: "0"
+if (!(taskCacheMode in ["0","1"]) || (taskCacheMode == "1" && !nativeUI)) throw new GradleException("Task cache requires explicit bundled UI")
+def taskCache = taskCacheMode == "1"
 def stagedAssets = file("$buildDir/generated/pharaNativeAssets")
 if (nativeUI && !new File(stagedAssets,"native-ui/manifest.json").isFile()) throw new GradleException("Run web build and node web/stage-native-ui.mjs android first")
 android {
@@ -25,6 +28,7 @@ android {
         applicationId 'games.friendlyfire.phara'
         minSdk (nativeUI ? 28 : 26)
         buildConfigField 'boolean', 'BUNDLED_UI', (nativeUI ? 'true' : 'false')
+        buildConfigField 'boolean', 'TASK_CACHE_APPROVED', (taskCache ? 'true' : 'false')
         targetSdk 36
         versionCode buildNumber
         versionName "1.0.${buildNumber}"

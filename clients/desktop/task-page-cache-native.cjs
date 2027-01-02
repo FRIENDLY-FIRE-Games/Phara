@@ -1,7 +1,7 @@
 "use strict";
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 const {createTaskPageGuestCapture,createTaskPageCacheBroker,purgeTaskPageProfile,profileHash}=require('./task-page-cache-broker.cjs');
-const CHANNEL='phara:task-page-read';
+const CHANNEL='phara:task-page-read',DETAIL_CHANNEL='phara:task-detail-read';
 // Reviewed Windows content cohort only; no CLI/env or renderer activation.
 const NATIVE_TASK_PAGE_APPROVED=true;
 function nativeTaskPageEnabled({platform,packaged,bundled,safeStorage}){
@@ -60,18 +60,19 @@ function registerTaskPageRead({enabled,ipcMain,guest,activeEntry,profile,epoch,v
   blocked.add(key);
   try{const dir=existingRoot();if(dir!==undefined)purgeTaskPageProfile(dir,server);blocked.delete(key);return true;}catch{return false;}
  };
- ipcMain.handle(CHANNEL,async (event,...args)=>{
-  if(args.length)return undefined;
+ async function read(event,taskId){
   let entry,broker;
   try{
    entry=guest(event);if(active.has(entry)||closing()||entry!==activeEntry())return undefined;
-   const capture=createTaskPageGuestCapture({event,guest,activeEntry,profile,epoch,validated,closing});capture();
+   const capture=createTaskPageGuestCapture({event,guest,activeEntry,profile,epoch,validated,closing,taskId});capture();
    if(blocked.has(profileHash(entry.server))&&!purge(entry.server))return undefined;
    root??=privateRoot();
    broker=createTaskPageCacheBroker({privateRoot:root,safeStorage,capture,fetcher,onSessionDenied:()=>purge(entry.server)});
    active.set(entry,broker);return await broker.read();
   }catch{return undefined;}finally{if(broker&&active.get(entry)===broker)active.delete(entry);}
- });
+ }
+ ipcMain.handle(CHANNEL,(event,...args)=>args.length?undefined:read(event));
+ ipcMain.handle(DETAIL_CHANNEL,(event,...args)=>args.length===1&&Number.isSafeInteger(args[0])&&args[0]>0?read(event,args[0]):undefined);
  return Object.freeze({cancel,purge});
 }
 module.exports={NATIVE_TASK_PAGE_APPROVED,nativeTaskPageEnabled,preparePrivateTaskPageRoot,registerTaskPageRead};

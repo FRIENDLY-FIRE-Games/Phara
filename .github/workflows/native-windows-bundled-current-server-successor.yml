@@ -1,0 +1,68 @@
+name: Dev check - exact current server and Windows bundled cache inputs
+on:
+  push:
+    branches: [dev-check/native-windows-bundled-current-server-successor]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: phara-native-windows-bundled-current-server-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-bundled-current-server:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-windows-bundled-current-server-successor'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PHARA_BUNDLED_UI: '1'
+      PHARA_MODE1_CURRENT_FIXTURE: '1'
+      PHARA_MODE1_EXPECT_DELTA: '1'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - id: pin
+        run: |
+          set -euo pipefail
+          source=$(node clients/release/native-bundled-server-successor.cjs | jq -er .source)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$source" "$GITHUB_SHA"
+          printf 'source=%s\n' "$source" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ steps.pin.outputs.source }}
+          path: server-under-test
+          persist-credentials: false
+      - name: Actual deployed successor 74/13 artifact with exact bundled UI inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash deploy/load/acquire-bundled-successor-artifact.sh
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix web run build
+          node web/stage-native-ui.mjs desktop
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          npm --prefix deploy/load ci --no-audit --no-fund
+          electron=$(node -p 'require("./clients/desktop/node_modules/electron")')
+          test -x "$electron"
+          sandbox="$(dirname "$electron")/chrome-sandbox"
+          if [[ -f "$sandbox" ]];then sudo chown root:root "$sandbox";sudo chmod 4755 "$sandbox";fi
+          if ! command -v certutil >/dev/null || ! command -v xvfb-run >/dev/null;then sudo apt-get update;sudo apt-get install -y --no-install-recommends libnss3-tools xvfb xauth;fi
+          xvfb-run -a "$electron" --version
+      - name: Verify all grouped authorized cache APIs, restart, delta and revoke
+        run: |
+          set -euo pipefail
+          log=$(mktemp);trap 'rm -f -- "$log"' EXIT
+          bash deploy/load/native-bundled-current-server-successor.sh windows | tee "$log"
+          grep -F 'PASS actual 74/13 Workspace and Messenger with exact bundled UI inputs; Linux no native cache bridge' "$log"
+          grep -F 'PASS real backend broker phase initial (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS real backend broker phase restart (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS real backend broker phase changed (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS real backend broker phase revoked (Linux test provider, not DPAPI)' "$log"
+          for phase in initial restart changed revoked;do grep -F "PASS grouped successor real backend $phase" "$log";done
+          grep -F 'PASS actual official successor 74/13 backend, grouped authorized cache APIs, restart, delta and revoke' "$log"

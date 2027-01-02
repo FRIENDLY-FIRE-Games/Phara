@@ -12,8 +12,8 @@ import json
 import re
 import uuid
 
-# Held M011 target only; current deployed72/10 marker is not a continuation.
-SCHEMA={"workspace":72,"messenger":11}
+# Exact promoted 74/13 only; 72/11 is numbered maintenance, not continuation.
+SCHEMA={"workspace":74,"messenger":13}
 NETWORK="phara_presence-control"
 VOICE_NETWORK="phara_voice-regular-control"
 VOICE_MOUNT=["bind","","/etc/phara/voice-regular-direct/runtime","/run/phara-voice-regular-direct/runtime",False]

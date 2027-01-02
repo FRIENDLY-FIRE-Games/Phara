@@ -1,52 +1,40 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const os=require('node:os');
-const path=require('node:path');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {X509Certificate}=require('node:crypto');
-const {createFixtureTrust}=require('./fixture-windows-trust.cjs');
+const {X509Certificate,createHash}=require('node:crypto');
+const {createFixtureLaunch,createFixtureCertificates}=require('./fixture-windows-trust.cjs');
 
-let temp,cert,certificate;
+let temp,cert,key,certificate,profile,other,rootPath,rootCertificate;
 before(()=>{
- temp=fs.mkdtempSync(path.join(os.tmpdir(),'phara-fixture-trust-test-'));
- cert=path.join(temp,'cert.pem');
+ temp=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'phara-api-only-smoke-'));
+ cert=path.join(temp,'cert.pem');key=path.join(temp,'key.pem');profile=path.join(temp,'profile');fs.mkdirSync(profile);
  const openssl=process.env.PHARA_SMOKE_OPENSSL||(process.platform==='win32'?'C:/Program Files/Git/usr/bin/openssl.exe':'openssl');
- execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',path.join(temp,'key.pem'),'-out',cert,'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1','-addext','basicConstraints=critical,CA:FALSE','-addext','keyUsage=critical,digitalSignature,keyEncipherment','-addext','extendedKeyUsage=serverAuth'],{stdio:'ignore',timeout:15000});
- certificate=new X509Certificate(fs.readFileSync(cert));
+ const generate=(c,k)=>execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',k,'-out',c,'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1','-addext','basicConstraints=critical,CA:FALSE','-addext','keyUsage=critical,digitalSignature,keyEncipherment','-addext','extendedKeyUsage=serverAuth'],{stdio:'ignore',timeout:15000});
+ const generated=createFixtureCertificates(temp,openssl);rootPath=generated.root;rootCertificate=new X509Certificate(fs.readFileSync(rootPath));certificate=new X509Certificate(fs.readFileSync(cert));
+ const otherPath=path.join(temp,'other.pem');generate(otherPath,path.join(temp,'other-key.pem'));other=new X509Certificate(fs.readFileSync(otherPath));
 });
 after(()=>{if(temp)fs.rmSync(temp,{recursive:true,force:true});});
+const env={RUNNER_ENVIRONMENT:'github-hosted',CI:'true',GITHUB_ACTIONS:'true'};
+const origins=['https://127.0.0.1:18443','https://127.0.0.1:18444'];
+const setup=(change={})=>createFixtureLaunch(cert,key,certificate,{profile,origins,rootPath,rootCertificate,env,platform:'win32',...change});
+test('single SPKI pin scoped to disposable profile and matching extra CA, no broad TLS switch',()=>{
+ const fixture=setup(),pin=createHash('sha256').update(certificate.publicKey.export({type:'spki',format:'der'})).digest('base64');
+ assert.equal(fixture.pin,pin);assert.deepEqual(fixture.args,[`--user-data-dir=${profile}`,`--ignore-certificate-errors-spki-list=${pin}`]);assert.equal(fixture.env.NODE_EXTRA_CA_CERTS,rootPath);assert.equal(fixture.env.NODE_TLS_REJECT_UNAUTHORIZED,undefined);
+ assert.ok(Object.isFrozen(fixture.args));assert.notEqual(pin,createHash('sha256').update(other.publicKey.export({type:'spki',format:'der'})).digest('base64'));
+ // Fresh isolated Node subprocess only: verify the official default CA API
+ // accepts precisely the synthetic constrained root-signed leaf and still rejects another.
+ const probe=`const fs=require('node:fs'),tls=require('node:tls'),https=require('node:https'),assert=require('node:assert/strict');(async()=>{const [cert,key,badCert,badKey,root]=process.argv.slice(1);const servers=[];async function serve(c,k){const s=https.createServer({cert:fs.readFileSync(c),key:fs.readFileSync(k)},(_q,r)=>r.end('ok'));servers.push(s);await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'https://127.0.0.1:'+s.address().port;}try{const a=await serve(cert,key),b=await serve(badCert,badKey);assert.equal(typeof tls.setDefaultCACertificates,'function');tls.setDefaultCACertificates([...tls.getCACertificates('default'),fs.readFileSync(root,'utf8')]);assert.equal(await (await fetch(a)).text(),'ok');await assert.rejects(fetch(b),e=>['DEPTH_ZERO_SELF_SIGNED_CERT','SELF_SIGNED_CERT_IN_CHAIN','UNABLE_TO_VERIFY_LEAF_SIGNATURE','UNABLE_TO_GET_ISSUER_CERT_LOCALLY'].includes(e.cause?.code));}finally{for(const s of servers){s.closeAllConnections();await new Promise(r=>s.close(r));}}})().catch(e=>{console.error(e);process.exit(1)});`;
+ const childEnv={...process.env};delete childEnv.NODE_EXTRA_CA_CERTS;delete childEnv.NODE_TLS_REJECT_UNAUTHORIZED;
+ execFileSync(process.execPath,['-e',probe,cert,key,path.join(temp,'other.pem'),path.join(temp,'other-key.pem'),rootPath],{env:childEnv,stdio:'pipe',timeout:12000});
 
-const env={RUNNER_ENVIRONMENT:'github-hosted',CI:'true',SystemRoot:'C:/Windows'};
-function mock({initial=false,installTimeout=false,noInstall=false,noRemove=false}={}){
- let present=initial;const commands=[];
- function execute(exe,args,opts){
-  commands.push({exe,args,opts});
-  assert.equal(opts.timeout,15000);assert.equal(opts.stdio[0],'ignore');
-  assert.match(opts.env.PHARA_FIXTURE_THUMBPRINT,/^[A-F0-9]{40}$/);
-  if(exe.endsWith('powershell.exe')){
-   assert.ok(args.includes('-NonInteractive'));
-   assert.ok(args.at(-1).includes("::new('Root','CurrentUser')"));
-   return present?'present\n':'absent\n';
-  }
-  assert.ok(exe.endsWith('certutil.exe'));
-  assert.ok(args.includes('-user')&&args.includes('-Silent'));
-  if(args.includes('-addstore')){
-   assert.equal(args.at(-1),cert);
-   if(!noInstall)present=true;
-   if(installTimeout)throw Object.assign(Error('private fixture path must not be logged'),{code:'ETIMEDOUT'});
-  }else if(args.includes('-delstore')){
-   assert.equal(args.at(-1),certificate.fingerprint.replaceAll(':',''));
-   if(!noRemove)present=false;
-  }else assert.fail('unexpected certificate command');
-  return '';
- }
- return {execute,commands};
-}
-function setup(options){const m=mock(options);return {...m,trust:createFixtureTrust(cert,certificate,{execute:m.execute,env,platform:'win32'})};}
-test('only exact current-user fixture root added, verified and removed',()=>{const {trust,commands}=setup();trust.install();trust.remove();trust.remove();assert.equal(commands.length,6);});
-test('refuse preexisting root and never delete it',()=>{const {trust,commands}=setup({initial:true});assert.throws(()=>trust.install(),/already trusted/);trust.remove();assert.equal(commands.length,1);});
-test('bounded timeout sanitizes errors, cleanup finds possibly added exact certificate',()=>{const {trust,commands}=setup({installTimeout:true});assert.throws(()=>trust.install(),/^Error: install disposable user fixture certificate failed \(code=ETIMEDOUT, exit=none\)$/);trust.remove();assert.equal(commands.length,5);});
-test('certutil false success without actual import fails closed',()=>{const {trust}=setup({noInstall:true});assert.throws(()=>trust.install(),/not present/);trust.remove();});
-test('certutil false cleanup success fails closed',()=>{const {trust}=setup({noRemove:true});trust.install();assert.throws(()=>trust.remove(),/remains after cleanup/);});
-test('non-hosted environments cannot issue certificate commands',()=>{const execute=()=>assert.fail('no command');for(const settings of [{platform:'linux',env},{platform:'win32',env:{...env,RUNNER_ENVIRONMENT:'self-hosted'}},{platform:'win32',env:{...env,CI:'false'}}])assert.throws(()=>createFixtureTrust(cert,certificate,{execute,...settings}),/hosted Windows only/);});
+});
+test('non-hosted or broad TLS environment denied',()=>{for(const settings of [{platform:'linux'},{env:{...env,RUNNER_ENVIRONMENT:'self-hosted'}},{env:{...env,CI:'false'}},{env:{...env,GITHUB_ACTIONS:'false'}},{env:{...env,NODE_TLS_REJECT_UNAUTHORIZED:'0'}}])assert.throws(()=>setup(settings));});
+test('foreign, duplicate and unencrypted origins denied',()=>{for(const bad of [[origins[0],'https://example.test:18444'],[origins[0],origins[0]],[origins[0],'http://127.0.0.1:18444'],[origins[0]+'/path',origins[1]]])assert.throws(()=>setup({origins:bad}));});
+test('existing profile data or other directory refused',()=>{assert.throws(()=>setup({profile:temp}));const dirty=path.join(profile,'unexpected');try{fs.writeFileSync(dirty,'synthetic');assert.throws(()=>setup(),/must be empty/);}finally{fs.unlinkSync(dirty);}});
+test('different certificate and mismatched private key rejected',()=>{assert.throws(()=>createFixtureLaunch(cert,key,other,{profile,origins,rootPath,rootCertificate,env,platform:'win32'}),/differs|issuer mismatch/);const original=fs.readFileSync(key);try{fs.writeFileSync(key,fs.readFileSync(path.join(temp,'other-key.pem')));assert.throws(()=>setup(),/private key mismatch/);}finally{fs.writeFileSync(key,original);}});
+
+test('fixture paths cannot reference a different key or cert outside exact disposable names',()=>{
+ assert.throws(()=>createFixtureLaunch(path.join(temp,'other.pem'),key,other,{profile,origins,rootPath,rootCertificate,env,platform:'win32'}));
+ assert.throws(()=>createFixtureLaunch(cert,path.join(temp,'other-key.pem'),certificate,{profile,origins,rootPath,rootCertificate,env,platform:'win32'}));
+});

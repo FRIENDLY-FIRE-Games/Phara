@@ -152,7 +152,9 @@ func (s *Service) listLibraryTree(w http.ResponseWriter, r *http.Request, accoun
 		Next  *string           `json:"next"`
 	}{Nodes: []libraryTreeNode{}}
 	ctx := r.Context()
+	var authorizedRole string
 	err = s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, role string) error {
+		authorizedRole = role
 		if parent.Kind == "folder" {
 			if _, e := folderInSpace(ctx, tx, spaceID, accountID, &parent.ID, role == "editor"); e != nil {
 				return e
@@ -184,7 +186,9 @@ func (s *Service) listLibraryTree(w http.ResponseWriter, r *http.Request, accoun
 		libraryError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, result)
+	// Only the canonical first root page gets a conditional representation.
+	// The current ACL and full visible ordered result above always run first.
+	respondAuthorizedTreePage(w,r,accountID,spaceID,authorizedRole,result)
 }
 func (s *Service) libraryTreePath(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
 	node, err := treeRefQuery(r)

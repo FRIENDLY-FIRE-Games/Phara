@@ -1,3 +1,5 @@
+import {androidMemberListPort,readAndroidMemberList} from "./android-member-list-cache.js";
+import {androidHistoryPort,readAndroidHistory,readAndroidOlderHistory} from "./android-history-cache.js";
 import {sameChannelAuthority,validChannelAuthority,type Channel,type Person,type Preferences,type Session} from "./model.js";
 import {historyPage,sequence,UUID,type HistoryPage} from "./message-model.js";
 import {ATTACHMENT_CAPABILITY,IMAGE_CAPABILITY,MAX_ATTACHMENT_BYTES} from "./attachment-model.js";
@@ -41,7 +43,29 @@ export class MessengerAPI {
     const current=()=>{if(!active())throw new DOMException("Aborted","AbortError");};
     const parse=(raw:string)=>{const page=historyPage(JSON.parse(raw),flight.channel.id);if(page.messages.some(m=>m.threadRootId||before!==undefined&&m.messageSeq>=before))throw Error("invalid-history-page");return page;};
     try{
-      this.historyFlights.add(flight);const r=await this.request(route,{method:"GET",headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal});current();
+      this.historyFlights.add(flight);
+      // Native bridge chooses exact selected channel and current host identity.
+      // Recent history uses replay; older history only passes a checked numeric
+      // before sequence, not a URL, renderer body, identity or membership.
+      if(typeof window!=="undefined"){
+        const native=(window as Window&{pharaMessengerHistoryCache?:{read:()=>Promise<unknown>;readOlder?:(before:number)=>Promise<unknown>}}).pharaMessengerHistoryCache;
+        const android=androidHistoryPort();
+        const read=before===undefined?(native&&typeof native.read==="function"?()=>native.read():android?()=>readAndroidHistory(android,signal):undefined)
+          :(native&&typeof native.readOlder==="function"?()=>native.readOlder!(before):android?()=>readAndroidOlderHistory(android,before,signal):undefined);
+        if(read){
+          let result:unknown;try{result=await read();}catch{/* ordinary authorized route remains available */}
+          current();
+          if(result&&typeof result==="object"){
+            const v=result as {accountId?:unknown;serverScope?:unknown;channelId?:unknown;source?:unknown;before?:unknown;page?:unknown};
+            const matching=before===undefined?(v.source==="snapshot"||v.source==="replay")&&v.before===undefined:
+              (v.source==="older-200"||v.source==="older-304")&&v.before===before;
+            if(v.accountId===bound.accountId&&v.serverScope===bound.serverScope&&v.channelId===flight.channel.id&&matching){
+              try{const page=historyPage(v.page as HistoryPage,flight.channel.id);if(!page.messages.some(m=>m.threadRootId||before!==undefined&&m.messageSeq>=before)){current();return page;}}catch{/* malformed bridge response: ordinary request */}
+            }
+          }
+        }
+      }
+      const r=await this.request(route,{method:"GET",headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal});current();
       const tag=r.headers.get("ETag");
       if(r.status===304){if(!cached||tag!==cached.tag||this.historyMemory.get(key)!==cached||r.headers.get("Cache-Control")!=="no-store")throw Error("invalid-history-validator");const page=parse(cached.raw);current();this.historyMemory.delete(key);this.historyMemory.set(key,cached);return page;}
       if(!r.ok){let code="request";try{const error=await r.json();if(typeof error?.error==="string")code=error.error;}catch{}current();throw new MessengerError(r.status,code);}
@@ -103,6 +127,20 @@ export class MessengerAPI {
     const current=()=>{if(!active())throw new DOMException("Aborted","AbortError");};
     const parse=(raw:string)=>{const list=JSON.parse(raw)?.channels,ids=new Set<string>();if(!Array.isArray(list)||list.length>1000)throw Error("messenger-channel-list");for(const c of list){if(!c||!UUID.test(c.id)||ids.has(c.id)||typeof c.member!=="boolean"||!validChannelAuthority(c))throw Error("messenger-channel-list");ids.add(c.id);}return list as Channel[];};
     try{
+      if(typeof window!=="undefined"){
+        const native=(window as Window&{pharaMessengerMemberListCache?:{read:()=>Promise<unknown>}}).pharaMessengerMemberListCache;
+        const android=androidMemberListPort();
+        if(native&&typeof native.read==="function"||android){
+          let result:unknown;try{result=await (native&&typeof native.read==="function"?native.read():readAndroidMemberList(android!,signal));}catch{/* ordinary authorized route remains available */}
+          current();
+          if(result&&typeof result==="object"){
+            const v=result as {accountId?:unknown;serverScope?:unknown;channels?:unknown;source?:unknown};
+            if(v.accountId===bound.accountId&&v.serverScope===bound.serverScope&&(v.source==="live-200"||v.source==="live-304")){
+              try{const list=parse(JSON.stringify({channels:v.channels}));if(list.every(c=>c.member)){current();return list;}}catch{/* malformed bridge result */}
+            }
+          }
+        }
+      }
       const r=await this.request(base+"/channels",{method:"GET",headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal});current();
       const tag=r.headers.get("ETag");
       if(r.status===304){if(!cached||this.listMemory!==cached||tag!==cached.tag||r.headers.get("Cache-Control")!=="no-store")throw Error("invalid-channel-list-validator");const list=parse(cached.raw);current();return list;}

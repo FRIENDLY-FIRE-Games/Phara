@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Disposable hosted Linux only. Official actually deployed successor image and
+# synthetic fresh data. Windows DPAPI / Android Keystore are separately proven
+# by their ordinary packaged provider tests. Platform-specific runner is fixed.
+set -euo pipefail
+[[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$PHARA_MODE1_CURRENT_FIXTURE" == 1 && "$PHARA_BUNDLED_UI" == 1 && "$PHARA_MODE1_EXPECT_DELTA" == 1 && "$#" == 1 ]]
+case "$1" in windows|android) export PHARA_MODE1_PLATFORM="$1";; *) exit 2;; esac
+root=$(cd "$(dirname "$0")/../.." && pwd -P)
+server=$(realpath "$root/server-under-test")
+pin=$(node "$root/clients/release/native-bundled-server-successor.cjs")
+field(){ jq -er --arg key "$1" '.[$key]' <<< "$pin"; }
+source=$(field source);tree=$(field tree);config=$(field appConfigID);manifest=$(field appManifestID)
+[[ "$server" == "$root/server-under-test" && "$(git -C "$server" rev-parse HEAD)" == "$source" && "$(git -C "$server" rev-parse HEAD^{tree})" == "$tree" ]]
+image=$(docker image inspect --format '{{.Id}}' phara:ci)
+[[ "$image" == "$config" || "$image" == "$manifest" ]]
+cd "$server"
+export PHARA_MODE1_ROOT="$root" PHARA_PLATFORM_COMPOSE_FIXTURE=1
+script=$(mktemp)
+trap 'rm -f -- "$script"' EXIT
+python3 - "$script" <<'PY'
+from pathlib import Path
+import sys
+s=Path('deploy/load/platform-compose.sh').read_text()
+cut='timeout --signal=TERM --kill-after=5s 45s bash deploy/load/messenger-attachment-volume-preflight.sh'
+assert s.count(cut)==1
+s=s.split(cut)[0]
+old='PHARA_SITE=http://127.0.0.1 PHARA_BASE_URL=http://127.0.0.1:19081'
+assert s.count(old)==1
+s=s.replace(old,'PHARA_SITE=https://localhost PHARA_BASE_URL=https://localhost:19443')
+s+=r'''
+workspace_owner_fixture_db
+owner(){ "${base[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara -c "$1"; }
+writer(){ "${overlay[@]}" exec -T -e PGPASSWORD="$PHARA_MESSENGER_DB_PASSWORD" messenger-postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger -d messenger -c "$1"; }
+[[ $(owner "SELECT max(version) FROM phara_schema_migrations") == 74 ]]
+[[ $(writer "SELECT max(version) FROM messenger_schema_migrations") == 13 ]]
+[[ $(owner "SELECT count(*) FROM phara_accounts") == 0 ]]
+operator=$(owner "INSERT INTO phara_accounts(email,totp_secret,activated_at) VALUES('cache-owner@example.invalid',decode('aa','hex'),clock_timestamp()) RETURNING id")
+account=$(owner "INSERT INTO phara_accounts(email,totp_secret,activated_at) VALUES('cache-reader@example.invalid',decode('aa','hex'),clock_timestamp()) RETURNING id")
+space=$(owner "INSERT INTO phara_spaces(name,owner_id) VALUES('Synthetic cache space',$operator) RETURNING id")
+team=$(owner "INSERT INTO phara_teams(name) VALUES('Synthetic reader team') RETURNING id")
+[[ "$operator" =~ ^[1-9][0-9]*$ && "$account" =~ ^[1-9][0-9]*$ && "$space" =~ ^[1-9][0-9]*$ && "$team" =~ ^[1-9][0-9]*$ ]]
+editorTeam=$(owner "INSERT INTO phara_teams(name) VALUES('Synthetic editor team') RETURNING id")
+[[ "$editorTeam" =~ ^[1-9][0-9]*$ ]]
+owner "INSERT INTO phara_team_members(team_id,account_id) VALUES($editorTeam,$operator); INSERT INTO phara_space_teams VALUES($space,$editorTeam,'editor'); INSERT INTO phara_navigation_preferences(account_id,visible_tabs,recent_spaces) VALUES($operator,ARRAY['overview','documents','tasks'],ARRAY[$space]::bigint[]);" >/dev/null
+owner "INSERT INTO phara_team_members(team_id,account_id) VALUES($team,$account); INSERT INTO phara_space_domains VALUES($space,'example.invalid'); INSERT INTO phara_space_teams VALUES($space,$team,'reader'); INSERT INTO phara_navigation_preferences(account_id,visible_tabs,recent_spaces) VALUES($account,ARRAY['overview','documents','tasks'],ARRAY[$space]::bigint[]); INSERT INTO phara_task_spaces(space_id,code,last_number,restrict_transitions) VALUES($space,'CACHE',1,false);" >/dev/null
+status=$(owner "INSERT INTO phara_task_statuses(space_id,name,position,is_start,is_completed) VALUES($space,'Todo',1,true,false) RETURNING id")
+[[ "$status" =~ ^[1-9][0-9]*$ ]]
+task=$(owner "INSERT INTO phara_tasks(space_id,number,status_id,title,version,author_id) VALUES($space,1,$status,'Synthetic current cache task',1,$operator) RETURNING id")
+[[ "$task" =~ ^[1-9][0-9]*$ ]]
+owner "INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id,created_at) VALUES($task,1,'Synthetic current cache task',$status,'Todo',$operator,clock_timestamp())" >/dev/null
+# Multiple unchanged authorized rows make a changed-row delta smaller than a
+# complete page. The old pinned 9f02 server still sends a full 200; an updated
+# exact server compatibility workflow can explicitly require the delta marker.
+owner "INSERT INTO phara_tasks(space_id,number,status_id,title,version,author_id) SELECT $space,n,$status,repeat('Unchanged synthetic row ',3)||n,1,$operator FROM generate_series(2,9) n; INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id,created_at) SELECT id,version,title,status_id,'Todo',author_id,clock_timestamp() FROM phara_tasks WHERE space_id=$space AND id<>$task; UPDATE phara_task_spaces SET last_number=9 WHERE space_id=$space;" >/dev/null
+folder=$(owner "INSERT INTO phara_folders(space_id,name) VALUES($space,'Synthetic cached folder') RETURNING id")
+[[ "$folder" =~ ^[1-9][0-9]*$ ]]
+document=$(owner "INSERT INTO phara_documents(space_id,folder_id,version) VALUES($space,$folder,1) RETURNING id")
+[[ "$document" =~ ^[1-9][0-9]*$ ]]
+owner "INSERT INTO phara_document_versions(document_id,version,title,body,author_id) VALUES($document,1,'Synthetic cached document','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic cached document\"}]}]}',$operator); INSERT INTO phara_task_notifications(account_id,task_id,kind,created_at) VALUES($account,$task,'status',clock_timestamp());" >/dev/null
+editorToken=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+editorDigest=$(printf %s "$editorToken" | openssl dgst -sha256 -r | cut -d' ' -f1)
+owner "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('$editorDigest','hex'),$operator,clock_timestamp()+interval '1 hour',false)" >/dev/null
+token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+digest=$(printf %s "$token" | openssl dgst -sha256 -r | cut -d' ' -f1)
+owner "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('$digest','hex'),$account,clock_timestamp()+interval '1 hour',false)" >/dev/null
+caddy=$("${overlay[@]}" ps -q caddy)
+[[ "$caddy" =~ ^[a-f0-9]{64}$ && "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}:{{index .Config.Labels "com.docker.compose.service"}}' "$caddy")" == phara:caddy ]]
+extra="$work/native-test";mkdir -m 700 "$extra"
+for _ in $(seq 1 30);do
+  if docker cp "$caddy:/data/caddy/pki/authorities/local/root.crt" "$extra/ca.pem" 2>/dev/null;then break;fi
+  sleep 1
+done
+test -s "$extra/ca.pem"
+origin=https://localhost:19443
+remote=(curl --noproxy '*' --resolve localhost:19443:127.0.0.1 --cacert "$extra/ca.pem" --connect-timeout 2 --max-time 5)
+ready=0
+for _ in $(seq 1 30);do
+  if result=$("${remote[@]}" --silent --show-error --output "$extra/discovery.json" --write-out '%{http_code} %{content_type} %{ssl_verify_result}' "$origin/api/client-info" 2>"$extra/curl-error");then
+    if [[ "$result" =~ ^200[[:space:]]application/json.*[[:space:]]0$ ]] && test -s "$extra/discovery.json";then ready=1;break;fi
+  fi
+  sleep 1
+done
+[[ "$ready" == 1 ]]
+[[ $("${remote[@]}" -s -o /dev/null -w '%{http_code}' "$origin/api/messenger/session") == 401 ]]
+[[ $("${remote[@]}" -s -o /dev/null -w '%{http_code}' -b "__Host-phara_session=$token" "$origin/api/messenger/session") == 200 ]]
+api(){ local who="$1" user="$2" method="$3" route="$4" body="${5:-}";local args=( -fsS -b "__Host-phara_session=$who" -H "X-Phara-Account: $user" -H "Origin: $origin" -X "$method" );if [[ -n "$body" ]];then args+=(-H 'Content-Type: application/json' -d "$body");fi;"${remote[@]}" "${args[@]}" "$origin/api/messenger/v1$route"; }
+channel=$(api "$editorToken" "$operator" POST /channels '{"name":"Synthetic cache channel","description":"","emoji":"","kind":"text","visibility":"public"}' | jq -er .id)
+[[ "$channel" =~ ^[a-f0-9-]{36}$ ]]
+api "$token" "$account" POST "/channels/$channel/join" '{}' >/dev/null
+send_message(){ local label="$1" mid;mid=$(node -p 'require("node:crypto").randomUUID()');api "$editorToken" "$operator" POST "/channels/$channel/messages" "$(jq -nc --arg id "$mid" --arg label "$label" '{clientMessageId:$id,schemaVersion:1,body:{type:"doc",content:[{type:"paragraph",content:[{type:"text",text:$label}]}]}}')" | jq -er .message.id; }
+message=$(send_message 'Synthetic current cache message')
+[[ "$message" =~ ^[a-f0-9-]{36}$ ]]
+export PHARA_MODE1_ORIGIN="$origin" PHARA_MODE1_ACCOUNT="$account" PHARA_MODE1_TOKEN="$token" PHARA_MODE1_EDITOR_ACCOUNT="$operator" PHARA_MODE1_EDITOR_TOKEN="$editorToken" PHARA_MODE1_SCOPE="$PHARA_PLATFORM_SCOPE" PHARA_MODE1_SPACE="$space" PHARA_MODE1_TASK="$task" PHARA_MODE1_FOLDER="$folder" PHARA_MODE1_DOCUMENT="$document" PHARA_MODE1_VERSION=1 PHARA_MODE1_CHANNEL="$channel" PHARA_MODE1_MESSAGE="$message" PHARA_MODE1_EXTRA="$extra" PHARA_MODE1_TEST_KEY=$(openssl rand -hex 32)
+mkdir -m 700 "$extra/home" "$extra/broker";mkdir -p "$extra/home/.pki/nssdb"
+certutil -N -d "sql:$extra/home/.pki/nssdb" --empty-password
+certutil -A -d "sql:$extra/home/.pki/nssdb" -n phara-disposable-current-fixture -t 'C,,' -i "$extra/ca.pem"
+fixture_env=(env HOME="$extra/home" NODE_EXTRA_CA_CERTS="$extra/ca.pem" NODE_OPTIONS=--dns-result-order=ipv4first NO_PROXY=localhost,127.0.0.1)
+run_phase(){ local phase="$1";if [[ "$PHARA_MODE1_PLATFORM" == windows ]];then
+    timeout 45s "${fixture_env[@]}" node "$PHARA_MODE1_ROOT/clients/desktop/bundled-current-server-compat.cjs" "$phase"
+    timeout 75s "${fixture_env[@]}" node "$PHARA_MODE1_ROOT/clients/desktop/bundled-successor-grouped-compat.cjs" "$phase"
+  else
+    local seconds=600;if [[ "$phase" == initial ]];then seconds=1200;fi;timeout --signal=TERM --kill-after=5s "$seconds" "${fixture_env[@]}" bash "$PHARA_MODE1_ROOT/deploy/load/android-bundled-successor-runner.sh" "$phase"
+  fi; }
+if [[ "$PHARA_MODE1_PLATFORM" == windows ]];then timeout --signal=TERM --kill-after=5s 160s "${fixture_env[@]}" xvfb-run -a node "$PHARA_MODE1_ROOT/clients/desktop/bundled-current-server-compat.cjs" ui;fi
+for phase in initial restart;do run_phase "$phase";done
+owner "UPDATE phara_tasks SET title='Synthetic changed cache task',version=2 WHERE id=$task; INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id,created_at) VALUES($task,2,'Synthetic changed cache task',$status,'Todo',$operator,clock_timestamp()); UPDATE phara_folders SET name='Synthetic cached folder updated' WHERE id=$folder; INSERT INTO phara_document_versions(document_id,version,title,body,author_id) VALUES($document,2,'Synthetic cached document updated','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic cached document updated\"}]}]}',$operator); UPDATE phara_documents SET version=2 WHERE id=$document; UPDATE phara_task_notifications SET read_at=clock_timestamp() WHERE account_id=$account; UPDATE phara_navigation_preferences SET visible_tabs=ARRAY['overview','tasks'] WHERE account_id=$account;" >/dev/null
+newMessage=$(send_message 'Synthetic new cache message');[[ "$newMessage" =~ ^[a-f0-9-]{36}$ ]];export PHARA_MODE1_NEW_MESSAGE="$newMessage"
+run_phase changed
+api "$editorToken" "$operator" DELETE "/channels/$channel/members/$account" >/dev/null
+owner "DELETE FROM phara_team_members WHERE team_id=$team AND account_id=$account" >/dev/null
+run_phase revoked
+owner "DELETE FROM phara_web_sessions WHERE token_hash IN (decode('$digest','hex'),decode('$editorDigest','hex'))" >/dev/null
+unset PHARA_MODE1_TOKEN PHARA_MODE1_EDITOR_TOKEN PHARA_MODE1_TEST_KEY
+echo 'PASS actual official successor 74/13 backend, grouped authorized cache APIs, restart, delta and revoke'
+'''
+needle='rm -f -- "$work/ed25519.pem" "$work/workspace-owner.fixture.yaml"'
+assert s.count(needle)==1
+s=s.replace(needle,'rm -rf -- "$work/native-test"\n  '+needle)
+needle_cleanup='  code=$?'
+assert s.count(needle_cleanup)==1
+s=s.replace(needle_cleanup,needle_cleanup+'\n  if [[ ${PHARA_MODE1_PLATFORM:-} == android && -n ${extra:-} && -d "$extra" ]]; then timeout --signal=TERM --kill-after=5s 180s bash "$PHARA_MODE1_ROOT/deploy/load/android-bundled-successor-runner.sh" cleanup || code=1; fi')
+Path(sys.argv[1]).write_text(s)
+PY
+bash -n "$script"
+bash "$script"

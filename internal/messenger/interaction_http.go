@@ -16,6 +16,7 @@ func (s Server) registerInteractions(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+base+"/channels/{id}/delivery", s.recordReceipt)
 	mux.HandleFunc("POST "+base+"/channels/{id}/read", s.recordReceipt)
 	mux.HandleFunc("GET "+base+"/channels/{id}/message-status", s.messageStatus)
+	mux.HandleFunc("GET "+base+"/channels/{id}/cache-access", s.messageCacheAccess)
 	mux.HandleFunc("GET "+base+"/messages/{id}/details", s.messageDetails)
 	mux.HandleFunc("PUT "+base+"/messages/{id}/reactions/{emoji}", s.changeReaction)
 	mux.HandleFunc("DELETE "+base+"/messages/{id}/reactions/{emoji}", s.changeReaction)

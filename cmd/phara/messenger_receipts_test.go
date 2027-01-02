@@ -243,6 +243,34 @@ func testMessengerReceipts(t *testing.T, ctx context.Context, identityDB, messen
 	firstDelivery := delivery.Delivered[0].At
 	ack(secondDevice, public.ID, "read", 400, proof(tail))
 	tailSecond := find(history(secondDevice, public.ID, "?limit=1"), third.ID)
+	type cacheView struct {
+		AccountID int64 `json:"accountId"`
+		ServerScope string `json:"serverScope"`
+		ChannelID string `json:"channelId"`
+		MembershipProof string `json:"membershipProof"`
+		Statuses []messenger.MessageStatus `json:"statuses"`
+	}
+	cacheAccess := func(a actor, c, query string) cacheView {
+		t.Helper()
+		var v cacheView
+		raw := call("GET", "/channels/"+c+"/cache-access"+query, a, nil, 200)
+		parse(raw, &v)
+		if v.AccountID != a.id || v.ServerScope == "" || v.ChannelID != c || len(v.MembershipProof) != 43 || v.Statuses == nil || bytes.Contains(raw, []byte(`"plainText"`)) || bytes.Contains(raw, []byte(`"body"`)) {
+			t.Fatal("cache refresh did not return minimal scoped metadata", string(raw))
+		}
+		return v
+	}
+	currentCache := cacheAccess(member, public.ID, "")
+	statusCache := cacheAccess(member, public.ID, "?ids="+third.ID)
+	secondCache := cacheAccess(secondDevice, public.ID, "?ids="+third.ID)
+	authorCache := cacheAccess(owner, public.ID, "?ids="+third.ID)
+	if len(currentCache.Statuses) != 0 || currentCache.MembershipProof != statusCache.MembershipProof || currentCache.MembershipProof == secondCache.MembershipProof ||
+		len(statusCache.Statuses) != 1 || statusCache.Statuses[0].ReceiptToken != tail.ReceiptToken || len(secondCache.Statuses) != 1 || secondCache.Statuses[0].ReceiptToken != tailSecond.ReceiptToken ||
+		len(authorCache.Statuses) != 1 || authorCache.Statuses[0].ReceiptToken != "" {
+		t.Fatal("cache refresh crossed actor/session boundaries or omitted fresh receipt proof")
+	}
+	call("GET", "/channels/"+public.ID+"/cache-access?ids="+third.ID, forged, nil, 401)
+	call("GET", "/channels/"+public.ID+"/cache-access?ids="+third.ID+","+third.ID, member, nil, 400)
 	ack(secondDevice, public.ID, "read", 204, proof(tailSecond))
 	d := details(owner, third.ID)
 	if len(d.Read) != 1 || d.Read[0].At.Before(firstDelivery) || !d.Delivered[0].At.Equal(firstDelivery) {
@@ -369,9 +397,16 @@ func testMessengerReceipts(t *testing.T, ctx context.Context, identityDB, messen
 		t.Fatal("search leaked private history", search)
 	}
 	pv := search.Messages[0]
+	privateCache := cacheAccess(member, private.ID, "?ids="+visible.ID)
+	if len(privateCache.Statuses) != 1 || privateCache.Statuses[0].ReceiptToken != pv.ReceiptToken {
+		t.Fatal("private cache proof missing")
+	}
+	call("GET", "/channels/"+private.ID+"/cache-access?ids="+secret.ID, member, nil, 404)
+	call("GET", "/channels/"+private.ID+"/cache-access", admin, nil, 404)
 	ack(member, private.ID, "delivery", 204, proof(pv))
 	call("PUT", "/messages/"+visible.ID+"/reactions/"+emoji, admin, empty, 404)
 	call("DELETE", invite, owner, nil, 204)
+	call("GET", "/channels/"+private.ID+"/cache-access", member, nil, 404)
 	if badge(member) != 0 {
 		t.Fatal("private revoke retained badge")
 	}
@@ -380,6 +415,10 @@ func testMessengerReceipts(t *testing.T, ctx context.Context, identityDB, messen
 		t.Fatal("private rejoin revived prior unread")
 	}
 	ack(member, private.ID, "read", 404, proof(pv))
+	if rejoined := cacheAccess(member, private.ID, ""); rejoined.MembershipProof == privateCache.MembershipProof {
+		t.Fatal("rejoined membership resurrected old disk namespace")
+	}
+	call("GET", "/channels/"+private.ID+"/cache-access?ids="+visible.ID, member, nil, 404)
 	call("GET", "/messages/"+visible.ID+"/details", member, nil, 404)
 	parse(call("GET", "/channels/"+private.ID+"/events?after=0", member, nil, 200), &events)
 	if len(events.Events) != 0 {

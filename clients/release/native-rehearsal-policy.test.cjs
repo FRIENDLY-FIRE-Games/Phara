@@ -36,20 +36,24 @@ test("installed acceptance is hosted-only and verifies exact artifact, profile a
  assert.match(android,/sdkVersion:'28'/);assert.match(android,/rehearsal-emulator\.sh/);
  const smoke=read("clients/desktop/api-only-smoke.cjs"),emulator=read("clients/android/rehearsal-emulator.sh"),device=read("clients/android/rehearsal-device-smoke.py");
  assert.match(smoke,/packaged acceptance is hosted Windows only/);assert.match(smoke,/app must use disposable profile/);
- assert.match(smoke,/require\('\.\/fixture-windows-trust\.cjs'\)\.createFixtureTrust\(cert,certificate\)/);
- assert.match(smoke,/fixtureTrust\.install\(\)/);assert.match(smoke,/function removeFixtureTrust\(\)\{fixtureTrust\?\.remove\(\);\}/);
- assert.match(smoke,/finally\{[\s\S]*?removeFixtureTrust\(\)/);
- const trust=read("clients/desktop/fixture-windows-trust.cjs");
- assert.match(trust,/fixture trust is hosted Windows only/);
- assert.match(trust,/X509Store\]::new\('Root','CurrentUser'\)/);
- assert.match(trust,/const thumb=certificate\.fingerprint\.replaceAll\(':',''\),sha256=certificate\.fingerprint256/);
+ assert.match(smoke,/require\('\.\/fixture-windows-trust\.cjs'\)\.createFixtureLaunch\(cert,key,certificate/);
+ assert.match(smoke,/args:\[\.\.\.fixtureLaunch\.args\],env:launchEnv/);
+ assert.match(smoke,/chromiumAllowed:true,chromiumDenied:true,nodeAllowed:true,nodeDenied:true/);
+ assert.match(smoke,/negativeRequests,0/);
+ const trust=read("clients/desktop/fixture-windows-trust.cjs"),packaging=read("clients/desktop/package.json"),main=read("clients/desktop/main.cjs");
+ assert.match(trust,/fixture TLS launch is hosted Windows only/);
  assert.match(trust,/certificate\.ca,false/);assert.match(trust,/DNS:localhost, IP Address:127\.0\.0\.1/);
- assert.match(trust,/if\(attempted\|\|present\(\)\)throw/);
  assert.match(trust,/raw\.equals\(certificate\.raw\)/);
- assert.match(trust,/invoke\(certutil,\['-f','-user','-Silent','-addstore','Root',certPath\]/);
- assert.match(trust,/if\(present\(\)\)invoke\(certutil,\['-f','-user','-Silent','-delstore','Root',thumb\]/);
- assert.match(trust,/if\(present\(\)\)throw Error\('fixture certificate remains after cleanup'\)/);
- assert.doesNotMatch(trust,/LocalMachine|CERT_SYSTEM_STORE_LOCAL_MACHINE|ignore-certificate-errors|NODE_TLS_REJECT_UNAUTHORIZED/);
+ assert.match(trust,/createPublicKey\(createPrivateKey/);
+ assert.match(trust,/createHash\('sha256'\)\.update\(spki\)\.digest\('base64'\)/);
+ assert.match(trust,/--user-data-dir=\$\{profile\}/);assert.match(trust,/--ignore-certificate-errors-spki-list=\$\{pin\}/);
+ assert.match(trust,/initial synthetic profile must be empty/);assert.match(trust,/GITHUB_ACTIONS/);
+ assert.match(trust,/tls\.getCACertificates\('default'\)/);assert.match(trust,/tls\.setDefaultCACertificates\(\[\.\.\.list,rootPem\]\)/);
+ assert.match(smoke,/app\.evaluate\(require\('\.\/fixture-windows-trust\.cjs'\)\.admitFixtureNodeCA/);assert.match(smoke,/await verifyPackagedTLS\(\);/);
+ assert.doesNotMatch(trust,/X509Store|certutil|LocalMachine|CERT_SYSTEM_STORE_LOCAL_MACHINE/);
+ assert.doesNotMatch(trust,/--ignore-certificate-errors(?:['"\`\s=]|$)|NODE_TLS_REJECT_UNAUTHORIZED\s*=(?!=)/);
+ assert.doesNotMatch(packaging,/fixture-windows-trust|api-only-smoke/);
+ assert.doesNotMatch(main,/ignore-certificate-errors|fixture-windows-trust|NODE_TLS_REJECT_UNAUTHORIZED|setDefaultCACertificates/);
  assert.match(emulator,/test -r \/dev\/kvm && test -w \/dev\/kvm/);assert.match(emulator,/ro\.kernel\.qemu/);assert.match(emulator,/test "\$\(adb devices/);assert.match(emulator,/installed\.apk/);
  assert.match(device,/hosted rehearsal only/);assert.match(device,/cross-port cookie leakage/);assert.match(device,/remote UI asset was fetched/);assert.match(device,/isolated remembered session after relaunch/);
  const cleanup=job("cleanup-artifacts","prune-releases");assert.match(cleanup,/needs\.android-install-acceptance\.result == 'success'/);
@@ -70,7 +74,7 @@ test("hosted KVM access is exact-device, uid-scoped and restored; installer wait
  assert.doesNotMatch(win,/Start-Process -FilePath \$installer[^\n]*-Wait/);
 });
 
-test("native acceptance fixture edits trigger release catalog policy and mocked current-user trust tests",()=>{
+test("native acceptance fixture edits trigger release catalog policy and mocked scoped TLS launch tests",()=>{
  const trigger=workflow.slice(workflow.indexOf("  pull_request:"),workflow.indexOf("concurrency:"));
  for(const fixture of ["clients/desktop/api-only-smoke.cjs","clients/desktop/fixture-windows-trust.cjs","clients/desktop/fixture-windows-trust.test.cjs","clients/android/rehearsal-device-smoke.py","clients/android/rehearsal-emulator.sh"]) assert.ok(trigger.includes("'"+fixture+"'"),fixture);
  assert.match(job("test-catalog","prepare"),/node --test[^\n]*clients\/desktop\/fixture-windows-trust\.test\.cjs/);

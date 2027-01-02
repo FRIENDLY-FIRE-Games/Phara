@@ -15,7 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Verify exact original Windows package review checkout
+        env:
+          REVIEWED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:REVIEWED_SHA) { throw 'Windows package review checkout differs' }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
@@ -92,3 +99,11 @@ jobs:
         if: runner.environment == 'github-hosted'
         timeout-minutes: 3
         run: node clients/desktop/task-page-cache-native-smoke.cjs
+      - name: Review ordinary packaged Windows main with durable cache across restart
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $env:PHARA_SMOKE_PACKAGED_PATH = (Resolve-Path clients/desktop/dist/win-unpacked/Phara.exe).Path
+          node clients/desktop/api-only-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'ordinary packaged Windows cache and local UI acceptance failed' }

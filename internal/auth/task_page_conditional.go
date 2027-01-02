@@ -109,6 +109,9 @@ func respondAuthorizedScopedPage(w http.ResponseWriter, r *http.Request, account
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
+	if namespace == "phara-task-page-v1" && r.URL.EscapedPath() == fmt.Sprintf("/api/spaces/%d/tasks", spaceID) && respondAuthorizedTaskPageDelta(w, r, raw) {
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(append(raw, '\n'))
 }

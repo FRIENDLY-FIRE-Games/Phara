@@ -1,0 +1,9 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto'),D=require('./task-page-delta.cjs');
+const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+const raw=(s)=>Buffer.from(s,'utf8'), old1='{"id":1,"text":"large \\u003c\\u0026\\u003e unicode 🙂 \\\"fake\\\": ["}',old2='{"id":2,"text":"old"}',old3='{"id":3,"text":"remove"}',changed='{"id":2,"text":"changed \\u003c\\u003e"}',insert='{"id":4,"text":"new"}';
+const prior=raw(`{"role":"reader","tasks":[${old1},${old2},${old3}],"next":null,"board":{"fields":["number"],"cards":[${old1},${old2},${old3}]}}`);
+const wire={version:1,parts:['{"role":"editor","tasks":[','],"next":null,"board":{"fields":["number","title"],"cards":[',']}}'],tasks:[{id:'4',body:insert},{id:'1'},{id:'2',body:changed}],cards:[{id:'1'},{id:'2'},{id:'4',body:insert}]};
+const current=raw(wire.parts[0]+[insert,old1,changed].join(',')+wire.parts[1]+[old1,old2,insert].join(',')+wire.parts[2]);
+test('exact raw hints, changed/added/deleted rows and metadata reconstruct Go escapes without reserializing',()=>{const h=D.hints(prior);assert.deepEqual(JSON.parse(Buffer.from(h,'base64url').toString('utf8')),[[['1',hash(old1)],['2',hash(old2)],['3',hash(old3)]],[['1',hash(old1)],['2',hash(old2)],['3',hash(old3)]]]);assert.deepEqual(D.reconstruct(prior,raw(JSON.stringify(wire))),current);});
+test('invalid shape, absent prior row, ID mismatch, duplicate order and unsupported prior disable delta',()=>{for(const bad of [{...wire,extra:true},{...wire,version:2},{...wire,tasks:[{id:'9'}]},{...wire,tasks:[{id:'1',body:insert}]},{...wire,cards:[{id:'1'},{id:'1'}]},{...wire,parts:['{"role":"reader","tasks":[','],"board":{"cards":[',']}', 'extra']}])assert.equal(D.reconstruct(prior,raw(JSON.stringify(bad))),undefined);assert.equal(D.hints(raw('{}')),undefined);assert.equal(D.hints(raw('{"tasks":[],"board":{"cards":[]},"tasks":[]}')),undefined);});

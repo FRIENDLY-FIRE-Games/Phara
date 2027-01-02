@@ -1,3 +1,4 @@
+import {androidPersonalPagePort,readAndroidPersonalPage} from "./android-personal-page-cache.js";
 import {parsePresenceReviewCapabilities} from "./presence-composition-review.js";
 import {createPresenceChromeReview} from "./presence-chrome-review.js";
 import {createWorkspaceAlertChrome} from "./workspace-alert-chrome.js";
@@ -32,6 +33,8 @@ import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
 import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
+import {androidTaskPagePort,readAndroidTaskPage,readAndroidTaskDetail} from "./android-task-page-cache.js";
+import {androidLibraryPagePort,readAndroidLibraryPage} from "./android-library-page-cache.js";
 import {createTaskPageCache,createFolderPageCache,createDocumentPageCache,createEditableDocumentPageCache,createDocumentVersionCache,createTaskDetailCache,assertEmptyScoped304,taskDetailPageRoute,versionPageRoute,taskPageRoute,folderPageRoute,documentPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import {setupWorkspaceQuietControl} from "./workspace-quiet-control.js";
@@ -215,6 +218,31 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
   const publicRoute = sessionCheck || ["registration", "login", "totp", "activation", "activate", "register", "password-reset", "password-reset/complete", "password-policy", "totp-recovery/prepare", "totp-recovery/complete"].includes(route);
   const epoch = sessionEpoch;
   if (!publicRoute && !verifiedSession) throw new APIError(401,"auth",null);
+  // Dedicated zero-argument native selectors only. Badge summary and
+  // pagination stay on their ordinary routes; no arbitrary renderer body.
+  if(method==="GET"&&body===undefined&&!scopedPage&&verifiedSession&&confirmedAccount&&notificationServerScope){
+    const fixed=route==="navigation"?"/api/auth/navigation":route;
+    const native=(window as Window&{pharaPersonalPageCache?:{readNavigation:()=>Promise<unknown>;readInbox:()=>Promise<unknown>;readUnreadInbox:()=>Promise<unknown>}}).pharaPersonalPageCache;
+    const read=native&&(fixed==="/api/auth/navigation"?native.readNavigation:fixed==="/api/content-notifications"?native.readInbox:fixed==="/api/content-notifications?unread=1"?native.readUnreadInbox:undefined);
+    const android=androidPersonalPagePort(fixed);
+    if(read||android){
+      const actor=confirmedAccount,server=notificationServerScope;let result:unknown;
+      try{result=await (read?read():readAndroidPersonalPage(android!,fixed,signal));}catch{/* current ordinary route remains available */}
+      if(signal?.aborted)throw new DOMException("Request cancelled","AbortError");
+      if(!verifiedSession||epoch!==sessionEpoch||confirmedAccount!==actor||notificationServerScope!==server)throw new APIError(401,"auth",null);
+      if(result&&typeof result==="object"){
+        const value=result as {page?:unknown;route?:unknown;accountId?:unknown;serverScope?:unknown;source?:unknown};
+        if(value.route===fixed&&value.accountId===actor&&value.serverScope===server&&value.page&&typeof value.page==="object"&&(value.source==="live-304"||value.source==="live-200"))return value.page as T;
+      }
+    }
+  }
+  if(method==="GET"&&body===undefined&&!scopedPage&&spaceView?.role&&notificationServerScope){
+    const a=mountedAuthority(spaceView),server=notificationServerScope;
+    if(a&&route===`/api/spaces/${a.space}/library/tree?kind=root`){
+      const current=()=>{const now=spaceView&&mountedAuthority(spaceView);return !signal?.aborted&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);};
+      const native=await nativeLibraryRead<T>(route,server,current,true);if(native!==undefined)return native;
+    }
+  }
   if(scopedPage&&(method!=="GET"||body!==undefined||!(scopedPage.kind==="task"?taskPageRoute(route):scopedPage.kind==="folder"?folderPageRoute(route):scopedPage.kind==="version"?versionPageRoute(route):scopedPage.kind==="taskDetail"?taskDetailPageRoute(route):(scopedPage.kind==="document"||scopedPage.kind==="editableDocument")&&documentPageRoute(route))))throw new Error("scoped-page-route");
   const headers:Record<string,string>|undefined=scopedPage?{[scopedPage.kind==="task"?"X-Phara-Task-Page-Cache":scopedPage.kind==="folder"?"X-Phara-Folder-Page-Cache":scopedPage.kind==="editableDocument"?"X-Phara-Editable-Document-Page-Cache":scopedPage.kind==="version"?"X-Phara-Document-Version-Cache":scopedPage.kind==="taskDetail"?"X-Phara-Task-Detail-Cache":"X-Phara-Document-Page-Cache"]:"1",...(scopedPage.tag?{"If-None-Match":scopedPage.tag}:{})}:body===undefined?undefined:{"Content-Type":"application/json"};
   const response = await fetch(route.startsWith("/") ? route : `/api/auth/${route}`, {
@@ -267,8 +295,9 @@ async function taskPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
     return !signal?.aborted&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
   };
   const native=(window as Window&{pharaTaskPageCache?:{read():Promise<{page:T;source:"live-200"|"live-304";serverScope:string}|undefined>}}).pharaTaskPageCache;
-  if(native&&route===`/api/spaces/${a.space}/tasks?board=1`&&current()){
-    const result=await native.read().catch(()=>undefined);
+  const android=androidTaskPagePort();
+  if((native||android)&&route===`/api/spaces/${a.space}/tasks?board=1`&&current()){
+    const result=await (native?native.read():readAndroidTaskPage<T>(android!,signal)).catch(()=>undefined);
     if(!current())throw new DOMException("Request cancelled","AbortError");
     if(result&&result.serverScope===server&&(result.source==="live-200"||result.source==="live-304"))return result.page;
   }
@@ -278,53 +307,81 @@ async function taskPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
 // Folder listing uses an independent exact DTO/tag namespace. Current
 // authorization, exact navigation request and library's own folder-request
 // fence still precede applying any detached previously received list.
-function folderPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
+// No argument crosses the native boundary. Only the exact current frame
+// selector may match the ordinary read; unsupported navigation stays in web.
+async function nativeLibraryRead<T>(route:string,server:string,current:()=>boolean,tree=false,editable=false):Promise<T|undefined>{
+  const native=(window as Window&{pharaLibraryPageCache?:{read():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>;readTree?():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>;readEditable?():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>}}).pharaLibraryPageCache;
+  const android=androidLibraryPagePort();if((!native&&!android)||!current())return undefined;
+  const p=new URL(location.href).searchParams,space=p.get("space"),doc=p.get("document"),folder=p.get("folder"),version=p.get("version");
+  if(!space||p.has("service")||p.has("mention")||p.has("revision")||p.has("returnService")||p.has("accountView"))return undefined;
+  const base=`/api/spaces/${space}`,selected=tree?`${base}/library/tree?kind=root`:doc?(version?`${base}/documents/${doc}/versions/${version}`:`${base}/documents/${doc}`):folder?`${base}/library?folder=${folder}`:`${base}/library`;
+  if(selected!==route)return undefined;
+  const result=await (native?(tree?native.readTree?.():editable?native.readEditable?.():native.read()):android?readAndroidLibraryPage<T>(android,tree?"readTree":editable?"readEditable":"read"):undefined)?.catch(()=>undefined);
+  if(!current())throw new DOMException("Request cancelled","AbortError");
+  if(result&&result.route===route&&result.serverScope===server&&(result.source==="live-200"||result.source==="live-304"))return result.page;
+  return undefined;
+}
+async function folderPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
   const a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope;
   if(!a||!server||!spaceView?.role||!folderPageRoute(route)||!(route===`/api/spaces/${a.space}/library`||route.startsWith(`/api/spaces/${a.space}/library?folder=`)))return api<T>(route,undefined,"GET",signal);
   const bound=JSON.stringify([a.accountId,a.origin,a.epoch,server]);
-  return folderPageCache.read<T>(bound,route,()=>{
+  const current=()=>{
     const now=spaceView&&mountedAuthority(spaceView);
     return !signal?.aborted&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
-  },exchange=>api<T>(route,undefined,"GET",signal,exchange));
+  };
+  const native=await nativeLibraryRead<T>(route,server,current);if(native!==undefined)return native;
+  return folderPageCache.read<T>(bound,route,current,exchange=>api<T>(route,undefined,"GET",signal,exchange));
 }
 
 // Separate read-only and detached editable lanes; current exact role and
 // route must still be authorized, and the live server must match the DTO.
-function documentPageRead<T>(route:string,signal?:AbortSignal,editable=false):Promise<T>{
+async function documentPageRead<T>(route:string,signal?:AbortSignal,editable=false):Promise<T>{
   const role=editable?"editor":"reader",cache=editable?editableDocumentPageCache:documentPageCache;
   const a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope;
   if(!a||!server||spaceView?.role!==role||!documentPageRoute(route)||!route.startsWith(`/api/spaces/${a.space}/documents/`))return api<T>(route,undefined,"GET",signal);
   const bound=JSON.stringify([a.accountId,a.origin,a.epoch,server]);
-  return cache.read<T>(bound,route,()=>{
+  const current=()=>{
     const now=spaceView&&mountedAuthority(spaceView);
     return !signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
-  },exchange=>api<T>(route,undefined,"GET",signal,exchange));
+  };
+  const native=await nativeLibraryRead<T>(route,server,current,false,editable);if(native!==undefined)return native;
+  return cache.read<T>(bound,route,current,exchange=>api<T>(route,undefined,"GET",signal,exchange));
 }
 
 // Only published saved-version previews. The ordinary endpoint still
 // verifies current ACL and records its read audit for every conditional GET.
-function documentVersionRead<T>(route:string,signal?:AbortSignal):Promise<T>{
+async function documentVersionRead<T>(route:string,signal?:AbortSignal):Promise<T>{
   const a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope,role=spaceView?.role;
   if(!a||!server||role!=="reader"&&role!=="editor"||!versionPageRoute(route)||!route.startsWith(`/api/spaces/${a.space}/documents/`))return api<T>(route,undefined,"GET",signal);
   const bound=JSON.stringify([a.accountId,a.origin,a.epoch,server,role]);
-  return documentVersionCache.read<T>(bound,route,()=>{
+  const current=()=>{
     const now=spaceView&&mountedAuthority(spaceView);
     return !signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
-  },exchange=>api<T>(route,undefined,"GET",signal,exchange));
+  };
+  const native=await nativeLibraryRead<T>(route,server,current);if(native!==undefined)return native;
+  return documentVersionCache.read<T>(bound,route,current,exchange=>api<T>(route,undefined,"GET",signal,exchange));
 }
 
 // Only detached card opens; the mounted editor, live refresh and mutation
 // receipts retain their ordinary GETs and existing conflict handling.
-function taskDetailRead<T>(route:string,signal?:AbortSignal):Promise<T>{
-  const a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope,role=spaceView?.role;
+let detachedTaskDetailRequest=0;
+async function taskDetailRead<T>(route:string,signal?:AbortSignal):Promise<T>{
+  const request=++detachedTaskDetailRequest,a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope,role=spaceView?.role;
   if(!a||!server||role!=="reader"&&role!=="editor"||!taskDetailPageRoute(route)||!route.startsWith(`/api/spaces/${a.space}/tasks/`))return api<T>(route,undefined,"GET",signal);
   const bound=JSON.stringify([a.accountId,a.origin,a.epoch,server,role]);
-  return taskDetailCache.read<T>(bound,route,()=>{
+  const current=()=>{
     const now=spaceView&&mountedAuthority(spaceView);
-    return !signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
-  },exchange=>api<T>(route,undefined,"GET",signal,exchange));
+    return request===detachedTaskDetailRequest&&!signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
+  };
+  const taskId=Number(route.slice(route.lastIndexOf('/')+1)),native=(window as Window&{pharaTaskPageCache?:{readDetail?(id:number):Promise<{page:T;source:"live-200"|"live-304";serverScope:string;admittedRole:"reader"|"editor"}|undefined>}}).pharaTaskPageCache;
+  const android=androidTaskPagePort();
+  if((native?.readDetail||android)&&Number.isSafeInteger(taskId)&&taskId>0&&current()){
+    const result=await (native?.readDetail?native.readDetail(taskId):readAndroidTaskDetail<T>(android!,taskId,signal)).catch(()=>undefined);
+    if(!current())throw new DOMException("Request cancelled","AbortError");
+    if(result&&result.serverScope===server&&result.admittedRole===role&&(result.source==="live-200"||result.source==="live-304"))return result.page;
+  }
+  return taskDetailCache.read<T>(bound,route,current,exchange=>api<T>(route,undefined,"GET",signal,exchange));
 }
-
 const tasks = setupTaskView(api, (id): void => {
   workspace.open("documents", true);
   void library.follow(id);
@@ -610,6 +667,7 @@ function rememberWorkspace() {
   writeAccountRoute(url,view);
   if (space) url.searchParams.set("space",String(space)); else url.searchParams.delete("space");
   if (location.document) url.searchParams.set("document",String(location.document)); else url.searchParams.delete("document");
+  if (location.folder&&!location.document&&((window as Window&{pharaLibraryPageCache?:unknown}).pharaLibraryPageCache||androidLibraryPagePort())) url.searchParams.set("folder",String(location.folder));else url.searchParams.delete("folder");
   if (oldSpace !== (space ? String(space) : null) || oldDocument !== (location.document ? String(location.document) : null)) for (const key of ["mention","version","revision"]) url.searchParams.delete(key);
   if (url.href !== window.location.href || history.state?.pharaWorkspaceAccount !== confirmedAccount) history.replaceState({pharaWorkspaceAccount: confirmedAccount},"",url);
 }
