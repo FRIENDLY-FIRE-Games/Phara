@@ -1,3 +1,4 @@
+import { uiIcon } from "../ui-icon.js";
 import {setupMentionReceiverChrome} from "./mention-receiver-chrome.js";
 import {setupMentionInbox} from "./mention-inbox.js";
 import {createPresenceChromeReview} from "../presence-chrome-review.js";
@@ -115,7 +116,7 @@ const navigationDrag=setupMessengerNavigationDrag({sidebar,categories:categories
   snapshot:()=>session&&!shell.hidden?{epoch,prefs,channels,ready:preferencesFresh&&!refreshing&&!pending&&!endingAccount&&!filteredSidebar()}:undefined,
   save:next=>savePrefs(next,true),render:renderSidebar,
   expand:(cat,section)=>{
-    const toggle=section.querySelector<HTMLButtonElement>(".messenger-category-toggle");if(toggle){toggle.setAttribute("aria-expanded","true");const chevron=toggle.querySelector("span");if(chevron)chevron.textContent="▾";}
+    const toggle=section.querySelector<HTMLButtonElement>(".messenger-category-toggle");if(toggle){toggle.setAttribute("aria-expanded","true");toggle.querySelector(".icon")?.replaceWith(uiIcon("chevron-down"));}
     for(const id of cat.channelIds){const c=channel(id);if(c)section.append(renderChannel(c,cat.id));}
   }
 });
@@ -195,7 +196,7 @@ function renderChannel(c:Channel,group:string){
 function renderCategory(cat:Category,visibleIds=cat.channelIds,filtering=false){
   const wrap=document.createElement("section");wrap.className="messenger-category";wrap.dataset.categoryId=cat.id;
   const head=document.createElement("div");head.className="messenger-category-heading";head.dataset.categoryHead=cat.id;
-  const toggle=button("",()=>{if(!filtering)void savePrefs({...prefs,categories:prefs.categories.map(c=>c.id===cat.id?{...c,collapsed:!c.collapsed}:c)});});toggle.className="messenger-category-toggle";toggle.dataset.focusKey=`category:${cat.id}`;toggle.setAttribute("aria-expanded",String(filtering||!cat.collapsed));toggle.disabled=filtering;const chevron=document.createElement("span");chevron.textContent=filtering||!cat.collapsed?"▾":"▸";chevron.setAttribute("aria-hidden","true");const name=document.createElement("strong");name.textContent=cat.name;toggle.append(chevron,name);
+  const toggle=button("",()=>{if(!filtering)void savePrefs({...prefs,categories:prefs.categories.map(c=>c.id===cat.id?{...c,collapsed:!c.collapsed}:c)});});toggle.className="messenger-category-toggle";toggle.dataset.focusKey=`category:${cat.id}`;toggle.setAttribute("aria-expanded",String(filtering||!cat.collapsed));toggle.disabled=filtering;const chevron=uiIcon(filtering||!cat.collapsed?"chevron-down":"chevron-right");const name=document.createElement("strong");name.textContent=cat.name;toggle.append(chevron,name);
   const action=()=>openCategoryActions(cat.id);const more=quiet("…",action,`Действия категории ${cat.name}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`category-actions:${cat.id}`;if(!filtering)toggle.dataset.dragHandle="";head.addEventListener("dragstart",e=>e.preventDefault());head.append(toggle,more);wrap.append(head);
   if(filtering||!cat.collapsed)for(const id of visibleIds){const c=channel(id);if(c)wrap.append(renderChannel(c,cat.id));}return wrap;
 }

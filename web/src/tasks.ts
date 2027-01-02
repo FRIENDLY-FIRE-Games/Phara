@@ -8,6 +8,8 @@ import { personLabel, personAvatar, type PersonRef } from "./person.js";
 import type { TaskLocation } from "./workspace-session.js";
 import { setupTaskWorkspaceTabs } from "./task-workspace-tabs.js";
 import type { Request } from "./library.js";
+import { withIcon } from "./ui-icon.js";
+import { setupPanelResize } from "./panel-resize.js";
 import { setupSpaceLinks } from "./space-links.js";
 import { documentHref } from "./document-media.js";
 import { setupTaskWorkflow } from "./task-workflow.js";
@@ -152,6 +154,10 @@ const errors: Record<string, string> = {
 export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void, readTaskPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal), readTaskDetail:<T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal)) {
   const discussion = setupTaskDiscussion(api);
   const area = document.querySelector<HTMLElement>("#task-area")!;
+  const phone = window.matchMedia("(max-width: 720px)");
+  const cardSize = setupPanelResize(document.querySelector<HTMLElement>("#task-card-resize")!, document.querySelector<HTMLElement>("#task-card")!, () => phone.matches
+    ? { property: "--task-card-height", axis: "y", min: 176, max: () => window.innerHeight - 96 }
+    : { property: "--task-card-width", axis: "x", min: 320, max: () => window.innerWidth * .6 }, "phara:task-card-size");
   const message = document.querySelector<HTMLElement>("#task-message")!;
   const editMessage = document.querySelector<HTMLElement>("#task-edit-message")!;
   const refresh = document.querySelector<HTMLButtonElement>("#task-refresh")!;
@@ -234,16 +240,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const tabs = setupTaskWorkspaceTabs(id => {
     if (!state?.page || state.busy || state.archived) return;
     if (!links.canLeave() || inlineCreating || !boardFields.canLeave()) return;
-    if (id === "links" && state.card && !tabs.hasOtherPane(id)) {
-      if (!discussion.canLeave() || !canCloseEdit()) return;
-      cancelDetailOpen(); state.card = undefined;
-    }
     settingsOpen = false;
     extraLayout = id === "table" || id === "board" ? undefined : id;
     if (!extraLayout) state.layout = id as TaskViewSettings["layout"];
     render();
   },()=>render(),()=>Boolean(state?.page&&!state.busy&&!state.archived&&links.canLeave()&&!inlineCreating&&boardFields.canLeave()&&!editing&&!createDialog.open&&discussion.canLeave()));
-  tabs.register({id: "links", label: "Ссылки", icon: "icon-links", defaultVisible: true});
   const resultCount = document.querySelector<HTMLElement>("#task-result-count")!;
   const boardTip = document.querySelector<HTMLElement>("#task-board-tip")!;
   const board = setupTaskBoard(showCard, moveTask, boardFields.render,()=>Boolean(active&&state?.page?.role==="editor"&&!state.busy&&!state.archived&&!inlineCreating&&boardFields.canLeave()&&!editing&&!createDialog.open&&discussion.canLeave()),()=>render());
@@ -367,7 +368,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   function resumeWarmTools(scope:SpaceTasks,copyAuthorized:boolean){
     const page=scope.page,visibleViews=tabs.shown(),tabsVisible=!filterField.hidden&&!scope.archived,blocked=Boolean(page?.fieldFilterProblems?.length),showTable=!settingsOpen&&(!tabsVisible||visibleViews.includes("table"));
     renderBulkTools(page,showTable,blocked,blocked?[]:page?.tasks??[]);
-    links.setSpace(active&&!settingsOpen&&tabsVisible&&visibleViews.includes("links")&&page?.role?scope.id:undefined);
+    links.setSpace(active&&!settingsOpen&&tabsVisible&&page?.role?scope.id:undefined);
     const card=scope.card;if(copyAuthorized&&card&&page?.role==="editor")copy.render(`${scope.route}/${card.id}/copy`,{...card,values:cardFieldValues(card)});else copy.render();
   }
   function configureBoardSettings(page:Page|undefined,busy:boolean){
@@ -452,7 +453,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     boardFields.configure(state?.route ?? "", page ? taskDefinitions(page) : [], page?.board);
     readRanks(showBoard&&!blocked);
     board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor",rankView);
-    links.setSpace(active && !settingsOpen && tabsVisible && visibleViews.includes("links") && page?.role ? state?.id : undefined);
+    links.setSpace(active && !settingsOpen && tabsVisible && page?.role ? state?.id : undefined);
     if (showBoard && !create.hidden && !blocked) {
       // The server always creates cards in the configured starting status.
       const start = page?.workflow?.statuses.find(status => status.start) ?? page?.workflow?.statuses[0];
@@ -715,17 +716,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       row.dataset.selected = "";
     }
     button.addEventListener("click", () => showCard(card.id));
-    const kind = document.createElement("small");
-    kind.className = "task-note";
-    kind.textContent = taskKindLabels[card.kind];
     name.className = "task-summary-cell";
-    name.append(button, kind);
-    if (card.dueDate) {
-      const deadline = document.createElement("small");
-      deadline.className = card.overdue ? "task-note task-overdue" : "task-note";
-      deadline.textContent = taskDeadlineLabel(card.dueDate, card.overdue);
-      name.append(deadline);
-    }
+    name.append(button);
     if (!hiddenColumns.includes("status")) {
       const status = row.insertCell();
       status.className = "task-status-cell";
@@ -735,6 +727,15 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const assignee = row.insertCell();
       assignee.className = "task-assignee-cell";
       assignee.append(taskAssignee(card.assigneeEmail,false,card.assigneePerson));
+    }
+    const due = row.insertCell();
+    due.className = "task-due-cell";
+    if (card.dueDate) {
+      const deadline = document.createElement("span");
+      deadline.className = card.overdue ? "task-due task-overdue" : "task-due";
+      deadline.textContent = taskDateLabel(card.dueDate);
+      deadline.title = taskDeadlineLabel(card.dueDate, card.overdue);
+      due.append(deadline);
     }
     return row;
   }
@@ -785,8 +786,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (writable) {
         const remove = document.createElement("button");
         remove.type = "button";
-        remove.className = "button-quiet";
-        remove.textContent = "Убрать связь";
+        remove.className = "icon-button icon-button-danger";
+        remove.title = "Убрать связь";
+        withIcon(remove, "unlink");
         remove.setAttribute("aria-label", `Убрать связь с документом «${item.title}»`);
         remove.addEventListener("click", () => void changeDocumentLink(item.documentId, false));
         row.append(remove);
@@ -809,9 +811,6 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   function showCard(id: number, commentId?: number) {
     if (!links.canLeave() || inlineCreating || !boardFields.canLeave()) return;
-    if (state && (extraLayout === "links" || area.dataset.layout === "links") && !tabs.shown().some(view=>view!=="links")) {
-      extraLayout = undefined; state.layout = "table"; tabs.reveal("table");
-    }
     if (state?.card?.id === id && commentId === undefined) {
       (editing ? titleInput : title).focus();
       return;
@@ -1844,14 +1843,17 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const viewVersion=state.views?.views.find(view=>view.id===viewId)?.version??0;
     if ((value.viewId!==undefined && value.viewId!==viewId) || (value.viewVersion!==undefined && value.viewVersion!==viewVersion)) return;
     if (value.layout === "settings" && state.page.canManage) { settingsOpen = true; render(); return; }
-    if (!state.archived && value.layout && ["table", "board", "links", "timeline"].includes(value.layout)) {
-      extraLayout = value.layout === "table" || value.layout === "board" ? undefined : value.layout;
-      if (!extraLayout) state.layout = value.layout as TaskViewSettings["layout"];
-      tabs.reveal(value.layout);
+    // Links used to be a tab. Saved locations now open the list with the links menu.
+    const layout = value.layout === "links" ? "table" : value.layout;
+    if (!state.archived && layout && ["table", "board", "timeline"].includes(layout)) {
+      extraLayout = layout === "table" || layout === "board" ? undefined : layout;
+      if (!extraLayout) state.layout = layout as TaskViewSettings["layout"];
+      tabs.reveal(layout);
       render();
+      if (value.layout === "links" && !value.card) links.open();
       if (value.timeline && tabs.shown().includes("timeline")) timeline.restoreLocation(value.timeline);
     }
-    if (value.card && (value.layout !== "links" || tabs.hasOtherPane("links"))) showCard(value.card);
+    if (value.card) showCard(value.card);
   }
   return {
     setRankClient:bindRank,
@@ -1878,7 +1880,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     },
     showAccount(email?: string, accountId?: number, generation?:number) {
       const next=email ? String(accountId ?? email.toLowerCase()) : undefined;
-      if((accountKey!==next||accountGeneration!==generation)&&state)setSpace();accountKey=next;accountGeneration=generation;
+      if((accountKey!==next||accountGeneration!==generation)&&state)setSpace();accountKey=next;accountGeneration=generation;cardSize.setAccount(next);
     },
     setSpace,
   };

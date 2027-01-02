@@ -1,3 +1,4 @@
+import { withIcon } from "../ui-icon.js";
 import {NAV_PAGE} from "./navigation.js";
 import type {SceneIndex,WorldObject} from "./geometry.js";
 
@@ -5,7 +6,7 @@ import type {SceneIndex,WorldObject} from "./geometry.js";
 // This module cannot request data or invoke any editing command.
 export function mountBoardSearch(host:HTMLElement,label:(o:WorldObject)=>string,locate:(id:string)=>void,canLocate:()=>boolean){
  const panel=document.createElement("section"),input=document.createElement("input"),clear=document.createElement("button"),results=document.createElement("div"),status=document.createElement("output"),prev=document.createElement("button"),next=document.createElement("button"),pager=document.createElement("div");
- panel.className="visual-board-search";panel.hidden=true;panel.setAttribute("aria-label","Поиск объектов доски");input.type="search";input.maxLength=120;input.placeholder="Поиск объектов";input.setAttribute("aria-label","Поиск объектов доски");input.autocomplete="off";clear.type=prev.type=next.type="button";clear.textContent="×";clear.setAttribute("aria-label","Очистить поиск");prev.textContent="‹";prev.setAttribute("aria-label","Предыдущая страница поиска");next.textContent="›";next.setAttribute("aria-label","Следующая страница поиска");status.setAttribute("aria-live","polite");results.className="visual-board-search-results";pager.className="visual-board-search-pager";pager.append(prev,status,next);panel.append(input,clear,pager,results);host.append(panel);
+ panel.className="visual-board-search";panel.hidden=true;panel.setAttribute("aria-label","Поиск объектов доски");input.type="search";input.maxLength=120;input.placeholder="Поиск объектов";input.setAttribute("aria-label","Поиск объектов доски");input.autocomplete="off";clear.type=prev.type=next.type="button";withIcon(clear,"close");clear.setAttribute("aria-label","Очистить поиск");withIcon(prev,"chevron-left");prev.setAttribute("aria-label","Предыдущая страница поиска");withIcon(next,"chevron-right");next.setAttribute("aria-label","Следующая страница поиска");status.setAttribute("aria-live","polite");results.className="visual-board-search-results";pager.className="visual-board-search-pager";pager.append(prev,status,next);panel.append(input,clear,pager,results);host.append(panel);
  let scene:SceneIndex|undefined,revision:unknown,ids:string[]=[],offset=0;
  function display(o:WorldObject){return o.kind==="reference"?"Linked reference":label(o);}
  const normalize=(text:string)=>text.normalize("NFC").toLocaleLowerCase().trim();

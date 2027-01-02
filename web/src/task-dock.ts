@@ -77,7 +77,7 @@ export function setupTaskDock(onResize:()=>void,onFitChange:()=>void){
   }
   collect("table",["#task-empty","#task-table"]);
   collect("board",["#task-board-message","#task-board"]);
-  collect("links",["#task-links"]);collect("timeline",["#task-timeline"]);
+  collect("timeline",["#task-timeline"]);
   panel.insertBefore(canvas,panel.querySelector("#task-more"));panel.append(park);
   let layout:TaskDockLayout|undefined,signature="",collapsed=false,dockEnabled=false,raf=0;
   let active="table",fitSize="";

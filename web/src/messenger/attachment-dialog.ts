@@ -1,3 +1,4 @@
+import { withIcon } from "../ui-icon.js";
 import {attachmentFilesError,attachmentSizeLabel,markCanonicalImage,originalAttachment,MAX_ATTACHMENT_BYTES,MAX_ATTACHMENTS} from "./attachment-model.js";
 
 type ImageHeader={type:"image/png"|"image/jpeg";width:number;height:number};
@@ -51,7 +52,7 @@ export async function compressImage(file:File):Promise<File|undefined>{
 export type AttachmentSelection={files:readonly File[];caption:string;group:boolean};
 export function openAttachmentDialog(options:{host:HTMLElement;initial:readonly File[];canImages:boolean;hasText:boolean;onSend:(selection:AttachmentSelection)=>boolean;onClose:()=>void}){
  const dialog=document.createElement("dialog");dialog.className="messenger-attachment-dialog";dialog.setAttribute("aria-label","Отправить файлы");
- const head=document.createElement("header"),title=document.createElement("h2"),close=document.createElement("button");title.textContent="Отправить файлы";close.type="button";close.textContent="×";close.setAttribute("aria-label","Закрыть");close.onclick=()=>dialog.close();head.append(title,close);
+ const head=document.createElement("header"),title=document.createElement("h2"),close=document.createElement("button");title.textContent="Отправить файлы";close.type="button";withIcon(close,"close");close.setAttribute("aria-label","Закрыть");close.onclick=()=>dialog.close();head.append(title,close);
  const list=document.createElement("div");list.className="messenger-attachment-preview-list";
  const input=document.createElement("input"),add=document.createElement("button");input.type="file";input.multiple=true;input.hidden=true;input.setAttribute("aria-label","Добавить файлы");add.type="button";add.className="messenger-add-attachments";add.textContent="+ Добавить файлы";add.onclick=()=>input.click();
  const caption=document.createElement("textarea");caption.placeholder=options.hasText?"Дополнить текущий текст…":"Подпись…";caption.setAttribute("aria-label","Подпись");caption.maxLength=4000;caption.rows=2;
@@ -66,7 +67,7 @@ export function openAttachmentDialog(options:{host:HTMLElement;initial:readonly 
   if(closed)return;const pending=entries.some(e=>e.busy);const error=attachmentFilesError(selected(),group.checked);note.textContent=error??(pending?"Подготавливаем изображения…":"");send.disabled=!entries.length||pending||!!error;add.disabled=entries.length>=MAX_ATTACHMENTS;
   list.replaceChildren();for(const entry of entries){
    const tile=document.createElement("div");tile.className="messenger-attachment-preview-tile";if(entry.url){const img=document.createElement("img");img.src=entry.url;img.alt="Предпросмотр изображения";tile.append(img);}else{const icon=document.createElement("span");icon.className="messenger-attachment-preview-icon";icon.textContent="📎";tile.append(icon);}
-   const info=document.createElement("div"),name=document.createElement("span"),size=document.createElement("small"),remove=document.createElement("button");info.className="messenger-attachment-preview-info";name.textContent=entry.original.name;name.title=entry.original.name;size.textContent=attachmentSizeLabel(!raw.checked&&entry.prepared?entry.prepared.size:entry.original.size)+(entry.busy?" · обработка":!entry.prepared&&imagesAllowed?" · как файл":"");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Удалить "+entry.original.name);remove.onclick=()=>{entries=entries.filter(e=>e!==entry);revoke(entry);update();};info.append(name,size);tile.append(info,remove);list.append(tile);
+   const info=document.createElement("div"),name=document.createElement("span"),size=document.createElement("small"),remove=document.createElement("button");info.className="messenger-attachment-preview-info";name.textContent=entry.original.name;name.title=entry.original.name;size.textContent=attachmentSizeLabel(!raw.checked&&entry.prepared?entry.prepared.size:entry.original.size)+(entry.busy?" · обработка":!entry.prepared&&imagesAllowed?" · как файл":"");remove.type="button";withIcon(remove,"close");remove.setAttribute("aria-label","Удалить "+entry.original.name);remove.onclick=()=>{entries=entries.filter(e=>e!==entry);revoke(entry);update();};info.append(name,size);tile.append(info,remove);list.append(tile);
   }
  }
  function addFiles(files:readonly File[]){

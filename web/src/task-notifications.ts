@@ -1,3 +1,4 @@
+import { uiIcon, type UIIcon } from "./ui-icon.js";
 import { taskDateLabel } from "./task-fields.js";
 import {inboxFilterOnOpen} from "./workspace-inbox-preference.js";
 import {badgeHidden} from "./notification-badge-preference.js";
@@ -42,8 +43,8 @@ const labels: Record<TaskNotification["kind"], string> = {
   "deadline-soon": "Напоминание о сроке",
   "deadline-overdue": "Срок просрочен",
 };
-const symbols: Record<TaskNotification["kind"], string> = {
-  assigned: "→", status: "↔", comment: "≡", mention: "@", "deadline-soon": "◷", "deadline-overdue": "!", "document-mention": "@", "description-mention": "@",
+const symbols: Record<TaskNotification["kind"], UIIcon | "@"> = {
+  assigned: "user", status: "check", comment: "comment", mention: "@", "deadline-soon": "history", "deadline-overdue": "history", "document-mention": "@", "description-mention": "@",
 };
 const dateFormat = new Intl.DateTimeFormat("ru", { dateStyle: "medium", timeStyle: "short" });
 
@@ -175,7 +176,8 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
     row.classList.toggle("unread", note.readAt === null);
     button.type = "button";
     icon.className = "notification-kind";
-    icon.textContent = symbols[note.kind];
+    const symbol = symbols[note.kind];
+    icon.replaceChildren(symbol === "@" ? "@" : uiIcon(symbol));
     icon.setAttribute("aria-hidden", "true");
     content.className = "notification-copy";
     taskNumber.className = "notification-task-number";

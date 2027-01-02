@@ -1,3 +1,4 @@
+import { withIcon } from "./ui-icon.js";
 import type { Request } from "./library.js";
 import { setupUniversalDrag } from "./universal-drag.js";
 
@@ -124,7 +125,7 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
         const label = `Переместить «${status.name}» ${direction === "up" ? "выше" : "ниже"}`;
         button.setAttribute("aria-label", label);
         button.title = label;
-        button.textContent = direction === "up" ? "↑" : "↓";
+        withIcon(button, direction);
         button.addEventListener("click", () => {
           if(!state||state.busy||row.parentElement!==order)return;
           statusDrag.reset();

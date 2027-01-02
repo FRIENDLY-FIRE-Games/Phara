@@ -1,3 +1,4 @@
+import { withIcon } from "./ui-icon.js";
 import {emojiText} from "./emoji-picker.js";
 import type { Request } from "./library.js";
 import { setupUniversalDrag, placePendingDragGeometry } from "./universal-drag.js";
@@ -67,10 +68,10 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
   const linkSelect = el("select"); linkSelect.required = true; linkSelect.setAttribute("aria-label", "Целевая задача");
   const linkSubmit = el("button", "", "Связать"); linkSubmit.type = "submit"; linkForm.append(linkSelect, linkSubmit);
   linkPanel.append(linkHeading, linkList, linkForm);
-  const expand = button("Развернуть все", () => { expanded = new Set(tasks.map(task => task.id)); draw(); });
-  const collapse = button("Свернуть все", () => { expanded.clear(); draw(); });
-  const back = button("‹", () => jump(origin - Math.ceil(config().days / 2)), "Предыдущий период");
-  const forward = button("›", () => jump(origin + Math.ceil(config().days / 2)), "Следующий период");
+  const expand = withIcon(button("", () => { expanded = new Set(tasks.map(task => task.id)); draw(); }, "Развернуть все", "icon-button"), "expand-all"); expand.title = "Развернуть все";
+  const collapse = withIcon(button("", () => { expanded.clear(); draw(); }, "Свернуть все", "icon-button"), "collapse-all"); collapse.title = "Свернуть все";
+  const back = withIcon(button("", () => jump(origin - Math.ceil(config().days / 2)), "Предыдущий период"), "chevron-left");
+  const forward = withIcon(button("", () => jump(origin + Math.ceil(config().days / 2)), "Следующий период"), "chevron-right");
   const todayButton = button("Сегодня", () => jump(today - 7));
   const zoom = el("select", "timeline-zoom"); zoom.setAttribute("aria-label", "Масштаб таймлайна"); zoom.append(...zooms.map((item, index) => new Option(item.label, String(index))));
   const dateJump = el("input", "timeline-jump"); dateJump.type = "date"; dateJump.min = "0001-01-01"; dateJump.max = "9999-12-31"; dateJump.setAttribute("aria-label", "Перейти к дате");
@@ -182,7 +183,7 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
       const outgoing = edge.from === task.id, target = outgoing ? edge.to : edge.from;
       const row = el("li"); const title = `${outgoing ? "Блокирует" : "Заблокирована"} · ${outgoing ? edge.toNumber : edge.fromNumber} ${outgoing ? edge.toTitle : edge.fromTitle}`;
       row.append(button(title, () => openTask(target), title, "timeline-linked-task button-quiet"));
-      if (writable && !task.archived) { const remove = button("Убрать", () => void perform({ kind: "dependency", task, target, direction: outgoing ? "blocks" : "blockedBy", linked: false }), `Убрать связь ${edge.fromNumber} → ${edge.toNumber}`); remove.disabled = loading || busy || mutating; row.append(remove); }
+      if (writable && !task.archived) { const remove = button("Убрать", () => void perform({ kind: "dependency", task, target, direction: outgoing ? "blocks" : "blockedBy", linked: false }), `Убрать связь ${edge.fromNumber} → ${edge.toNumber}`); remove.className = "icon-button icon-button-danger"; remove.title = "Убрать связь"; withIcon(remove, "unlink"); remove.disabled = loading || busy || mutating; row.append(remove); }
       return row;
     }));
     if (!relevant.length) linkList.append(el("li", "task-note", "Нет связанных задач."));
@@ -267,13 +268,14 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
     rows.forEach(({task,depth,children},row) => {
       const line = el("div", "timeline-row"); line.dataset.timelineRow = String(task.id); line.dataset.depth = String(depth); if (task.context) line.dataset.context = "true";
       const text = el("div", "timeline-row-label"); text.style.setProperty("--timeline-depth", String(depth));
-      const toggle = button(children.length ? (expanded.has(task.id) ? "▾" : "▸") : "", () => { if (expanded.has(task.id)) expanded.delete(task.id); else expanded.add(task.id); draw(); }, `${expanded.has(task.id) ? "Свернуть" : "Развернуть"} ${task.number}`, "timeline-disclosure");
+      const toggle = button("", () => { if (expanded.has(task.id)) expanded.delete(task.id); else expanded.add(task.id); draw(); }, `${expanded.has(task.id) ? "Свернуть" : "Развернуть"} ${task.number}`, "timeline-disclosure");
+      if (children.length) withIcon(toggle, expanded.has(task.id) ? "chevron-down" : "chevron-right");
       toggle.disabled = !children.length; toggle.tabIndex = children.length ? 0 : -1; if (children.length) toggle.setAttribute("aria-expanded", String(expanded.has(task.id)));
       const name = button("", () => openTask(task.id), `${kinds[task.kind]} ${task.number} ${task.title}`, "timeline-task-name button-quiet"); name.dataset.timelineOpen = String(task.id); name.title = `${task.number} ${task.title}${task.archived ? " · В архиве" : ""}`; const caption=el("span","timeline-task-caption");emojiText(caption,task.title);name.append(taskTypeIcon(task.kind,kinds[task.kind]),caption);
       if (scope?.selected === task.id) name.setAttribute("aria-current", "true");
-      const links = button("↗", () => choose(task), `Связи ${task.number}`, "timeline-row-action"); links.title = "Связи задачи";
+      const links = withIcon(button("", () => choose(task), `Связи ${task.number}`, "timeline-row-action"), "links"); links.title = "Связи задачи";
       text.append(toggle,name,links);
-      if (writable && !task.archived) { const edit = button("⋯", () => openEditor(task), `Изменить даты ${task.number}`, "timeline-row-action"); edit.title = "Изменить даты"; edit.disabled = !canEdit(task); text.append(edit); }
+      if (writable && !task.archived) { const edit = withIcon(button("", () => openEditor(task), `Изменить даты ${task.number}`, "timeline-row-action"), "calendar"); edit.title = "Изменить даты"; edit.disabled = !canEdit(task); text.append(edit); }
       const track = el("div", "timeline-track"); track.dataset.timelineTrack = String(task.id); drawBar(task, track, row); line.append(text, track); body!.append(line);
     });
     if (!rows.length) body.append(el("p", "timeline-empty task-note", loading ? "Загружаем задачи…" : "Нет задач по выбранным фильтрам."));

@@ -1,3 +1,4 @@
+import { withIcon } from "./ui-icon.js";
 
 export type EmojiAPI = <T>(route: string, body?: Record<string, unknown>, method?: string) => Promise<T>;
 type UnicodeEmoji = { value: string; label: string; keywords: string; group: number; variants?: {value:string; label:string}[] };
@@ -117,7 +118,7 @@ export function openEmojiPicker({anchor,api,onSelect,onClose}:EmojiPickerOptions
   search.type="search";search.placeholder="Поиск эмодзи…";search.setAttribute("aria-label","Поиск эмодзи");search.autocomplete="off";
   const tone=make("select","emoji-tone");tone.setAttribute("aria-label","Оттенок кожи");tone.title="Оттенок кожи";
   toneLabels.forEach((label,index)=>{const option=make("option","",index===6?"Все ✋":index===0?"✋": "✋"+String.fromCodePoint(0x1f3fa+index));option.value=String(index);option.title=label;option.setAttribute("aria-label",label);tone.append(option);});
-  const exit=button("×","Закрыть эмодзи","emoji-quiet emoji-exit");top.append(search,tone,exit);
+  const exit=withIcon(button("","Закрыть эмодзи","emoji-quiet emoji-exit"), "close");top.append(search,tone,exit);
   const tabs=make("div","emoji-picker-tabs");tabs.setAttribute("aria-label","Категории эмодзи");
   const body=make("div","emoji-picker-scroll"),footer=make("div","emoji-picker-footer"),status=make("p","emoji-picker-status","Загрузка…");status.setAttribute("role","status");
   root.append(top,tabs,body,status,footer);
@@ -299,14 +300,14 @@ export function openEmojiPicker({anchor,api,onSelect,onClose}:EmojiPickerOptions
       else{
         const category=catalog.categories.find(c=>"c"+c.id===active);
         if(category&&!search.value){
-          action("+ Добавить",()=>{collection=category.id;go("-2");});
+          withIcon(action("",()=>{collection=category.id;go("-2");}),"plus","Добавить");
           action("Убрать",()=>{removing=true;render();});
-          action("⋯",()=>switchMode("category",category.id));
+          withIcon(action("",()=>switchMode("category",category.id)),"more");
           footer.lastElementChild?.setAttribute("aria-label","Настройки категории");
         }else{
           action("Добавить эмодзи",()=>switchMode("upload"));
-          action("+ Категория",()=>switchMode("category"));
-          if(catalog.custom.some(item=>item.canManage))action("⋯",()=>switchMode("manage")).setAttribute("aria-label","Управление эмодзи");
+          withIcon(action("",()=>switchMode("category")),"plus","Категория");
+          if(catalog.custom.some(item=>item.canManage))withIcon(action("",()=>switchMode("manage")),"more").setAttribute("aria-label","Управление эмодзи");
         }
       }
     }

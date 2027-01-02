@@ -107,7 +107,7 @@
                 <p id="recent-spaces-title" class="space-menu-caption">Недавние разделы</p>
                 <p id="empty-spaces" class="sidebar-empty" hidden>Нет недавних пространств.</p>
                 <ul id="recent-spaces" aria-labelledby="recent-spaces-title"></ul>
-                <button id="all-spaces" type="button" data-open-view="spaces-directory">Все разделы <span aria-hidden="true">→</span></button>
+                <button id="all-spaces" type="button" data-open-view="spaces-directory">Все разделы <span class="icon icon-forward" aria-hidden="true"></span></button>
               </div>
               <select id="space-select" hidden aria-hidden="true" tabindex="-1"></select>
             </section>
@@ -122,7 +122,7 @@
             <section id="library" hidden>
               <div class="library-heading">
                 <h3 id="library-folder">Документы</h3>
-                <button id="library-tree-toggle" class="button-quiet" type="button" aria-controls="library-tree-body" aria-expanded="true">Свернуть дерево</button>
+                <button id="library-tree-toggle" class="tree-toggle" type="button" aria-controls="library-tree-body" aria-expanded="true" aria-label="Свернуть дерево" title="Свернуть дерево"><span class="icon-chevron" aria-hidden="true"></span></button>
               </div>
               <div id="library-tree-body">
                 <div id="library-tree-root-drop" hidden>Корень</div>
@@ -130,8 +130,8 @@
                 <p id="library-empty" hidden>Папка пуста.</p>
                 <p id="library-tree-feedback" class="feedback" role="status" hidden></p>
                 <div class="library-create-controls">
-                  <button type="button" class="button-quiet" data-library-create="document" hidden>＋ Новый документ</button>
-                  <button type="button" class="button-quiet" data-library-create="folder" hidden>＋ Новая папка</button>
+                  <button type="button" class="button-quiet" data-library-create="document" hidden><span class="icon icon-plus" aria-hidden="true"></span>Новый документ</button>
+                  <button type="button" class="button-quiet" data-library-create="folder" hidden><span class="icon icon-plus" aria-hidden="true"></span>Новая папка</button>
                 </div>
               </div>
             </section>
@@ -151,11 +151,11 @@
               <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="8" cy="5" r="2" fill="var(--sidebar)"/><circle cx="16" cy="12" r="2" fill="var(--sidebar)"/><circle cx="10" cy="19" r="2" fill="var(--sidebar)"/></svg>
               <span class="rail-label">Настроить панель</span>
             </button>
+            <button type="button" id="sidebar-collapse-toggle" class="sidebar-collapse-toggle" aria-label="Свернуть боковую панель" aria-expanded="true" aria-controls="app-rail" title="Свернуть боковую панель"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9 4.500v15M15.500 9.500 13 12l2.500 2.500"/></svg><span class="rail-label">Свернуть</span></button>
           </div>
         </aside>
         <div class="app-body">
           <header class="app-header">
-            <button type="button" id="sidebar-collapse-toggle" class="sidebar-collapse-toggle" aria-label="Свернуть боковую панель" aria-expanded="true" aria-controls="app-rail" title="Свернуть боковую панель"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
             <p class="breadcrumb"><span id="active-space-name" hidden></span><span id="breadcrumb-divider" aria-hidden="true" hidden>/</span><strong id="active-view-name">Обзор</strong></p>
             <div class="header-actions" role="group" aria-label="Быстрые действия">
               <button type="button" class="header-icon-button" id="return-messenger" aria-label="Вернуться в мессенджер" title="Вернуться в мессенджер" hidden><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h7"/></svg></button>
@@ -168,7 +168,7 @@
                   <div class="task-notification-header"><h2 id="task-notification-popup-title">Уведомления</h2><button type="button" id="task-notification-open-page" class="notification-link" data-open-view="notifications">Все уведомления <span aria-hidden="true">↗</span></button></div>
                   <div class="task-notification-toolbar">
                     <label class="checkbox"><input id="task-notification-popup-filter" type="checkbox" data-notification-filter> Только непрочитанные</label>
-                    <div class="notification-actions"><button type="button" id="task-notification-popup-read-all" class="notification-link" data-notification-read-all>Прочитать все</button><button type="button" id="task-notification-popup-refresh" class="notification-link" data-notification-refresh aria-label="Обновить уведомления" title="Обновить"><span aria-hidden="true">↻</span></button></div>
+                    <div class="notification-actions"><button type="button" id="task-notification-popup-read-all" class="notification-link" data-notification-read-all>Прочитать все</button><button type="button" id="task-notification-popup-refresh" class="notification-link" data-notification-refresh aria-label="Обновить уведомления" title="Обновить"><span class="icon icon-refresh" aria-hidden="true"></span></button></div>
                   </div>
                   <p id="task-notification-popup-feedback" class="notification-feedback" data-notification-feedback role="status"></p>
                   <div class="task-notification-scroller">
@@ -268,7 +268,7 @@
               <section id="overview-library" class="overview-library" aria-labelledby="overview-library-heading" hidden>
                 <div class="section-heading">
                   <h2 id="overview-library-heading">Папки и документы</h2>
-                  <button class="button-quiet" type="button" data-open-view="documents">Все документы <span aria-hidden="true">→</span></button>
+                  <button class="button-quiet" type="button" data-open-view="documents">Все документы <span class="icon icon-forward" aria-hidden="true"></span></button>
                 </div>
                 <ul id="overview-entries"></ul>
               </section>
@@ -293,11 +293,11 @@
             </section>
             <section id="tasks-view" class="standalone-view" hidden>
               <div class="view-heading">
-                <div class="task-heading-copy">
+                <div class="task-heading-copy visually-hidden">
                   <h1>Задачи</h1>
                 </div>
                 <div class="action-row">
-                  <button id="task-refresh" type="button" class="task-icon-button" aria-label="Обновить задачи" title="Обновить задачи" hidden><span aria-hidden="true">↻</span></button>
+                  <button id="task-refresh" type="button" class="task-icon-button" aria-label="Обновить задачи" title="Обновить задачи" hidden><span class="icon icon-refresh" aria-hidden="true"></span></button>
                 </div>
               </div>
               <p id="task-message" class="feedback" role="status">Выберите пространство.</p>
@@ -306,20 +306,48 @@
                   <div id="task-layout-field" class="task-layout-tabs" role="group" aria-label="Представление задач" hidden>
                     <div id="task-tab-row">
                       <div id="task-tab-strip"></div>
-                      <button id="task-tab-add" type="button" aria-label="Настроить вкладки задач" title="Открыть или переместить вкладки" aria-expanded="false" aria-controls="task-tab-menu">＋</button>
-                      <button id="task-admin-tab" type="button" aria-label="Настройки задач пространства" title="Настройки задач пространства" aria-pressed="false" hidden><span aria-hidden="true">⚙</span></button>
+                      <button id="task-tab-add" type="button" aria-label="Настроить вкладки задач" title="Открыть или переместить вкладки" aria-expanded="false" aria-controls="task-tab-menu"><span class="icon icon-plus" aria-hidden="true"></span></button>
+                      <button id="task-links-toggle" type="button" title="Ссылки пространства" aria-expanded="false" aria-controls="task-links" hidden><span class="icon icon-links" aria-hidden="true"></span><span class="task-tab-label">Ссылки</span><span class="icon icon-chevron-down" aria-hidden="true"></span></button>
+                      <button id="task-admin-tab" type="button" aria-label="Настройки задач пространства" title="Настройки задач пространства" aria-pressed="false" hidden><span class="icon icon-gear" aria-hidden="true"></span></button>
                     </div>
                     <div id="task-tab-menu" class="task-tab-menu" hidden></div>
+                  <section id="task-links" class="task-tab-menu" aria-labelledby="space-links-heading" hidden>
+                    <div class="section-heading">
+                      <h2 id="space-links-heading">Ссылки</h2>
+                      <div class="action-row">
+                        <button id="space-links-refresh" type="button" class="icon-button" aria-label="Обновить ссылки" title="Обновить"><span class="icon icon-refresh" aria-hidden="true"></span></button>
+                        <button id="space-links-add" type="button" class="icon-button" aria-label="Добавить ссылку" title="Добавить ссылку" hidden><span class="icon icon-plus" aria-hidden="true"></span></button>
+                      </div>
+                    </div>
+                    <p id="space-links-message" class="task-note" role="status"></p>
+                    <p id="space-links-empty" class="task-note task-empty-state"></p>
+                    <ul id="space-links-list" aria-label="Сохранённые ссылки"></ul>
+                    <dialog id="space-link-dialog" class="form-dialog" aria-labelledby="space-link-heading">
+                      <h2 id="space-link-heading">Добавить ссылку</h2>
+                      <form>
+                        <div id="space-link-fields">
+                          <label>Название <input name="name" maxlength="150" required></label>
+                          <label>URL <input name="url" type="url" maxlength="2048" placeholder="https://example.com" required></label>
+                        </div>
+                        <p id="space-link-confirm" hidden></p>
+                        <p id="space-link-feedback" class="feedback" role="alert"></p>
+                        <div class="action-row">
+                          <button id="space-link-cancel" type="button" class="button-quiet">Отмена</button>
+                          <button type="submit" class="button-primary">Сохранить</button>
+                        </div>
+                      </form>
+                    </dialog>
+                  </section>
                   </div>
                   <div id="task-contextual-toolbar" class="task-contextual-toolbar">
-                    <div id="task-list-create-slot"><button id="task-create-open" type="button" class="task-icon-button" aria-label="Новая задача" title="Новая задача" hidden>＋</button></div>
+                    <div id="task-list-create-slot"><button id="task-create-open" type="button" class="task-icon-button" aria-label="Новая задача" title="Новая задача" hidden><span class="icon icon-plus" aria-hidden="true"></span></button></div>
                   <form id="task-filter-search" role="search" aria-label="Поиск задач в пространстве" hidden>
                     <div class="search-row">
                       <label class="search-field"><span class="icon icon-search" aria-hidden="true"></span>
                          <input name="query" type="search" maxlength="200" aria-label="Номер, название или описание задачи" placeholder="Поиск задач">
                       </label>
                       <button type="submit" class="task-icon-button" aria-label="Найти" title="Найти"><span class="icon icon-search" aria-hidden="true"></span></button>
-                      <button type="reset" class="task-icon-button" aria-label="Сбросить поиск" title="Сбросить поиск">×</button>
+                      <button type="reset" class="task-icon-button" aria-label="Сбросить поиск" title="Сбросить поиск"><span class="icon icon-close" aria-hidden="true"></span></button>
                     </div>
                   </form>
                   <details id="task-filters-panel" class="secondary-group" hidden>
@@ -519,50 +547,24 @@
                   <div id="task-table" class="task-table-scroll" hidden>
                     <table aria-label="Карточки задач">
                       <thead>
-                        <tr><th id="task-bulk-column" scope="col" aria-label="Выбор карточек" hidden><input type="checkbox" id="task-bulk-select-all" aria-label="Выбрать весь результат фильтра" title="Выбрать весь результат фильтра"></th><th scope="col">Ключ</th><th scope="col">Название</th><th scope="col" data-task-column="status">Статус</th><th scope="col" data-task-column="assignee">Исполнитель</th></tr>
+                        <tr><th id="task-bulk-column" scope="col" aria-label="Выбор карточек" hidden><input type="checkbox" id="task-bulk-select-all" aria-label="Выбрать весь результат фильтра" title="Выбрать весь результат фильтра"></th><th scope="col">Ключ</th><th scope="col">Название</th><th scope="col" data-task-column="status">Статус</th><th scope="col" data-task-column="assignee">Исполнитель</th><th scope="col">Срок</th></tr>
                       </thead>
                       <tbody id="task-list"></tbody>
                     </table>
                   </div>
                   <p id="task-board-message" class="feedback" role="status" tabindex="-1" hidden></p>
                   <div id="task-board" role="region" aria-label="Доска задач по статусам" tabindex="0" hidden></div>
-                  <section id="task-links" aria-labelledby="space-links-heading" hidden>
-                    <div class="section-heading">
-                      <div><h2 id="space-links-heading">Ссылки</h2><p class="task-note">Полезные адреса для участников пространства.</p></div>
-                      <div class="action-row">
-                        <button id="space-links-refresh" type="button" class="button-quiet">Обновить</button>
-                        <button id="space-links-add" type="button" class="button-primary" hidden>+ Добавить ссылку</button>
-                      </div>
-                    </div>
-                    <p id="space-links-message" class="task-note" role="status"></p>
-                    <p id="space-links-empty" class="task-note task-empty-state"></p>
-                    <ul id="space-links-list" aria-label="Сохранённые ссылки"></ul>
-                    <dialog id="space-link-dialog" class="form-dialog" aria-labelledby="space-link-heading">
-                      <h2 id="space-link-heading">Добавить ссылку</h2>
-                      <form>
-                        <div id="space-link-fields">
-                          <label>Название <input name="name" maxlength="150" required></label>
-                          <label>URL <input name="url" type="url" maxlength="2048" placeholder="https://example.com" required></label>
-                        </div>
-                        <p id="space-link-confirm" hidden></p>
-                        <p id="space-link-feedback" class="feedback" role="alert"></p>
-                        <div class="action-row">
-                          <button id="space-link-cancel" type="button" class="button-quiet">Отмена</button>
-                          <button type="submit" class="button-primary">Сохранить</button>
-                        </div>
-                      </form>
-                    </dialog>
-                  </section>
                   <section id="task-timeline" aria-label="Таймлайн задач" hidden></section>
                   <button id="task-more" type="button" hidden>Показать ещё</button>
                 </section>
+                <div id="task-card-resize" class="panel-resize" role="separator" tabindex="0" aria-label="Изменить размер карточки" aria-controls="task-card" title="Потяните, чтобы изменить размер карточки"></div>
                 <section id="task-card" class="surface" aria-labelledby="task-title" hidden>
                   <div class="section-heading task-card-header">
-                    <button id="task-card-back" type="button" class="button-quiet" aria-label="Закрыть карточку и вернуться к задачам"><span aria-hidden="true">←</span> К задачам</button>
+                    <button id="task-card-back" type="button" class="icon-button" aria-label="Закрыть карточку и вернуться к задачам" title="Закрыть карточку"><span class="icon icon-back" aria-hidden="true"></span></button>
                     <div class="task-card-header-actions">
-                      <button type="button" class="button-quiet" data-task-jump="task-discussion">Комментарии</button>
-                      <button type="button" class="button-quiet" data-task-jump="task-history-panel">История</button>
-                      <button id="task-edit-open" type="button" class="button-primary" hidden>Редактировать</button>
+                      <button type="button" class="icon-button" data-task-jump="task-discussion" aria-label="Комментарии" title="Комментарии"><span class="icon icon-comment" aria-hidden="true"></span></button>
+                      <button type="button" class="icon-button" data-task-jump="task-history-panel" aria-label="История" title="История изменений"><span class="icon icon-history" aria-hidden="true"></span></button>
+                      <button id="task-edit-open" type="button" class="icon-button" aria-label="Редактировать" title="Редактировать" hidden><span class="icon icon-pencil" aria-hidden="true"></span></button>
                     </div>
                   </div>
                   <p id="task-number" class="task-number"></p>
@@ -824,7 +826,7 @@
               <div id="admin-settings" hidden>
                 <div class="console-shell">
                   <aside class="console-navigation" aria-label="Навигация системной консоли">
-                    <button class="console-back button-quiet" type="button" data-open-view="launcher"><span aria-hidden="true">←</span> Вернуться в Phara</button>
+                    <button class="console-back button-quiet" type="button" data-open-view="launcher"><span class="icon icon-back" aria-hidden="true"></span>Вернуться в Phara</button>
                     <h2 class="console-brand">Системная консоль</h2>
                     <input id="console-search" type="search" role="combobox" aria-label="Поиск настроек сервера" placeholder="Поиск настроек" autocomplete="off" maxlength="160" aria-autocomplete="list" aria-expanded="false" aria-controls="console-search-results">
                     <div id="console-search-results" role="listbox" aria-label="Результаты поиска" hidden></div>
@@ -1025,7 +1027,7 @@
                   <section id="workspace-overview" class="workspace-overview" hidden>
                      <div class="section-heading">
                        <h2 id="workspace-folder-name"></h2>
-                       <button id="workspace-folder-up" class="button-quiet" type="button" hidden>↑ На уровень выше</button>
+                       <button id="workspace-folder-up" class="button-quiet" type="button" hidden><span class="icon icon-up" aria-hidden="true"></span>На уровень выше</button>
                      </div>
                      <ul id="workspace-documents"></ul>
                      <p id="workspace-folder-empty" class="view-description" hidden>Папка пуста.</p>
@@ -1055,7 +1057,7 @@
                  </dialog>
                  <article id="document-panel" hidden>
                   <div class="document-header">
-                    <button id="close-document" class="button-quiet" type="button"><span aria-hidden="true">←</span> К документам</button>
+                    <button id="close-document" class="button-quiet" type="button"><span class="icon icon-back" aria-hidden="true"></span>К документам</button>
                     <div class="document-actions">
                        <button id="publish-document" class="button-primary" type="button" hidden>Опубликовать</button>
                        <details id="document-actions-menu" class="secondary-group">

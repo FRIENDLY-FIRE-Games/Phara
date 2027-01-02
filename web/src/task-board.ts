@@ -1,4 +1,5 @@
 import {emojiText} from "./emoji-picker.js";
+import { uiIcon } from "./ui-icon.js";
 import type { Card } from "./task-card.js";
 import {setupUniversalDrag,placePendingDragNode,type DragTarget} from "./universal-drag.js";
 
@@ -63,7 +64,8 @@ export function setupTaskBoard(
       const move = document.createElement("details");
       move.className = "task-board-move";move.dataset.dragExclude="";
       const summary = document.createElement("summary");
-      summary.textContent = "Сменить статус";
+      summary.textContent = summary.title = "Сменить статус";
+      summary.prepend(uiIcon("swap"));
       move.append(summary);
       // The board can contain many cards; build the keyboard move controls only when requested.
       move.addEventListener("toggle", () => {

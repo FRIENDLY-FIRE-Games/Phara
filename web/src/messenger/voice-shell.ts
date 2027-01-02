@@ -1,3 +1,4 @@
+import { withIcon } from "../ui-icon.js";
 import {canSelectCallDevice,type CallDeviceController} from "../call-device-model.js";
 import type {Channel,Person,Session} from "./model.js";
 import {channelName,personName} from "./model.js";
@@ -19,8 +20,8 @@ export function setupVoiceShell(options:Options){
   activeLabel.className="messenger-active-voice-label";
   const mic=button("Микрофон",()=>void toggleMic());
   const deaf=button("Звук",()=>{const c=client;if(c)void c.setDeafened(!c.snapshot().deafened);});
-  const cameraStop=button("Камера ×",()=>void client?.setCamera(false),"Выключить камеру");cameraStop.dataset.essential="true";cameraStop.hidden=true;
-  const screenStop=button("Экран ×",()=>void client?.setScreen(false),"Остановить демонстрацию");screenStop.dataset.essential="true";screenStop.hidden=true;
+  const cameraStop=withIcon(button("",()=>void client?.setCamera(false),"Выключить камеру"),"close","Камера");cameraStop.dataset.essential="true";cameraStop.hidden=true;
+  const screenStop=withIcon(button("",()=>void client?.setScreen(false),"Остановить демонстрацию"),"close","Экран");screenStop.dataset.essential="true";screenStop.hidden=true;
   const leave=button("Выйти",()=>void disconnect(),"Выйти из голосового канала");
   const controls=document.createElement("div");controls.className="messenger-active-voice-controls";controls.append(mic,deaf,cameraStop,screenStop,leave);
   activeHost.replaceChildren(activeLabel,controls);const resize=document.querySelector<HTMLElement>("#messenger-voice-chat-resize")!;

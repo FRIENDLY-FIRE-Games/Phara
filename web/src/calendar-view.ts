@@ -1,3 +1,4 @@
+import { withIcon } from "./ui-icon.js";
 // The calendar screen: the toolbar, loading, and every change that starts on the grid or the side panel.
 import type { CalendarCategories, CalendarRange, CalendarSession } from "./calendar-api.js";
 import { calendarHost } from "./calendar-host.js";
@@ -51,9 +52,9 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     return node;
   }
   function go(next: number, size = length) { drag.reset(); anchor = next; length = size; notice = ""; void load(); }
-  button("‹", () => go(anchor - length)).setAttribute("aria-label", "Назад");
+  withIcon(button("", () => go(anchor - length)), "chevron-left").setAttribute("aria-label", "Назад");
   button("Сегодня", () => go(dayNumber(today())));
-  button("›", () => go(anchor + length)).setAttribute("aria-label", "Вперёд");
+  withIcon(button("", () => go(anchor + length)), "chevron-right").setAttribute("aria-label", "Вперёд");
   toolbar.append(heading);
   const views = ([[1, "День"], [3, "3 дня"], [7, "Неделя"]] as const).map(([size, name]) => [size, button(name, () => go(anchor, size))] as const);
   button("Новая задача", () => edit({}));

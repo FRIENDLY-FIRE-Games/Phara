@@ -1,3 +1,4 @@
+import { withIcon } from "./ui-icon.js";
 // The side panel: tasks without a date, grouped by category or by priority.
 import type { CalendarCategory } from "./calendar-api.js";
 import { calendarEntryElement, element, type CalendarGridActions } from "./calendar-grid.js";
@@ -55,7 +56,7 @@ export function renderCalendarPanel(root: HTMLElement, tab: CalendarPanelTab, un
   } else {
     for (const category of categories) {
       const buttons: HTMLElement[] = [];
-      if (category.canManage) buttons.push(button("✎", `Изменить категорию ${category.name}`, () => actions.editCategory(category)));
+      if (category.canManage) buttons.push(withIcon(button("", `Изменить категорию ${category.name}`, () => actions.editCategory(category)), "pencil"));
       if (category.canEdit) buttons.push(button("+", `Новая задача в категории ${category.name}`, () => actions.add({ category })));
       const node = group(category.name, unscheduled.filter(entry => inCategory(entry, category)), actions, buttons);
       if (category.color) node.style.setProperty("--calendar-color", category.color);

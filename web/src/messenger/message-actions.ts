@@ -1,3 +1,4 @@
+import { withIcon } from "../ui-icon.js";
 import {renderEmoji} from "../emoji-picker.js";
 import {messageAvatar} from "./message-chrome.js";
 import {DISCUSSIONS_CAPABILITY,discussionIcon,discussionReplyCount} from "./discussions.js";
@@ -223,7 +224,7 @@ export function setupMessageActions(options:MessageActionOptions){
  }
  function openDialog(title:string,anchor?:HTMLElement){
   closeMenu();closeDialog();const d=el("dialog","messenger-action-dialog"),header=el("header","messenger-action-dialog-heading"),heading=el("h2","",title);
-  const titleID="message-action-"+crypto.randomUUID();heading.id=titleID;d.setAttribute("aria-labelledby",titleID);const close=btn("×",()=>closeDialog(true),"messenger-action-close");close.setAttribute("aria-label","Закрыть");
+  const titleID="message-action-"+crypto.randomUUID();heading.id=titleID;d.setAttribute("aria-labelledby",titleID);const close=withIcon(btn("",()=>closeDialog(true),"messenger-action-close"), "close");close.setAttribute("aria-label","Закрыть");
   header.append(heading,close);d.append(header);document.body.append(d);dialog=d;dialogAnchor=anchor;
   d.addEventListener("cancel",e=>{e.preventDefault();closeDialog(true);});d.addEventListener("click",e=>{if(e.target===d)closeDialog(true);});
   try{d.showModal();}catch{closeDialog(true);options.note("Сначала закройте другое окно.");}
