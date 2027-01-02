@@ -173,7 +173,7 @@ func (s Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var mentionReview *mentionReviewSendComposition
-	if s.mentionRuntime!=nil&&bytes.Contains(input.Body,[]byte("\"channelMention\""))&&len(s.ordinaryMentionCapabilities(r.Context(),cap.Subject))>0{mentionReview=s.mentionRuntime.send}
+	if bytes.Contains(input.Body,[]byte("\"channelMention\"")){mentionReview=s.ordinaryMentionSendFor(r.Context(),cap.Subject)}
 	result, err := s.Store.sendMessageWithAttachmentsReview(r.Context(), cap, r.Header.Get("X-Phara-Capability"), r.PathValue("id"), input, s.channelIdentity(), s.Identity, files, s.Attachments, admitted,mentionReview)
 	if err != nil {
 		attachmentError(w, err)

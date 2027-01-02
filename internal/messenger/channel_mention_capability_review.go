@@ -13,6 +13,7 @@ const ordinaryMentionReceiverCapability="mention-receiver-v2"
 // guarantee. Actual sender and recipient owner policy/lease and mTLS are
 // independently rechecked in normal send/receive. Unknown writer map denies.
 func(s Server) ordinaryMentionCapabilities(parent context.Context,account int64)[]string{
+ if s.ordinaryMentionSourceAvailable(parent,account){return []string{ordinaryMentionSendCapability,ordinaryMentionHereCapability,ordinaryMentionInboxCapability}}
  rt:=s.mentionRuntime;if rt==nil||account<=0{return nil};if _,ok:=rt.seed.Initial(account);!ok{return nil}
  ctx,cancel:=context.WithTimeout(parent,2*time.Second);defer cancel()
  c:=prospectiveFenceWriterConfig{Ring:rt.config.Ring,Seed:rt.seed}

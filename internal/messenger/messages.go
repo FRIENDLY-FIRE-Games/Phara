@@ -460,6 +460,7 @@ func (s Store) sendMessageWithAttachmentsReview(ctx context.Context, cap platfor
 			if err = s.commitChannelMentionReview(ctx, tx, cap, result.Message, body, true, mentionBinding, mentionProof, mentionReview.audienceKeys); err != nil {
 				return err
 			}
+			if mentionReview.inboxOnly { if _, e := tx.Exec(ctx, `INSERT INTO messenger_channel_mention_review_dispatch(dispatch_id,surface,state) SELECT dispatch_id,'in-app','suppressed' FROM messenger_channel_mention_review_intent WHERE message_id=$1::uuid AND sender_id=$2 AND scope=$3::uuid AND incarnation=$4::uuid`,result.Message.ID,cap.Subject,s.Scope,mentionReview.incarnation); e != nil {return e} }
 			if mentionReview.committed!=nil{rows,e:=tx.Query(ctx,"SELECT dispatch_id::text,recipient_id FROM messenger_channel_mention_review_intent WHERE message_id=$1::uuid AND sender_id=$2 AND scope=$3::uuid AND incarnation=$4::uuid ORDER BY recipient_id LIMIT $5",result.Message.ID,cap.Subject,s.Scope,mentionReview.incarnation,maxMemberIDs+1);if e!=nil{return e};defer rows.Close();for rows.Next(){var t mentionCommittedTarget;if e=rows.Scan(&t.Dispatch,&t.Recipient);e!=nil{return e};committedMentionTargets=append(committedMentionTargets,t)};if e=rows.Err();e!=nil{return e};if len(committedMentionTargets)>maxMemberIDs{return errMentionReviewUnavailable}}
 		}
 		// Notification is an id-only hint delivered by Postgres after commit.

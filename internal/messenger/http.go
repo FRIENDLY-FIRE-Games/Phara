@@ -79,6 +79,7 @@ type Server struct {
 	ordinaryChannelInfo *ordinaryChannelInfoRuntime
     prospectiveRing *prospectiveRingRuntime // intentionally nil in ordinary startup
 	mentionRuntime *ordinaryMentionRuntime
+	mentionSource *mentionReviewSendComposition
 }
 
 func (s Server) now() time.Time {
@@ -128,6 +129,7 @@ func (s Server) Handler() http.Handler {
 	}
 	s.registerMessages(mux)
 	if s.mentionRuntime!=nil{mux.HandleFunc("GET "+ordinaryMentionReceiverPath,s.mentionReceiverReviewHTTP)}
+	if s.mentionSource!=nil{mux.HandleFunc("GET /api/messenger/v1/mentions",s.ordinaryMentionInboxHTTP)}
 	s.registerMessageActions(mux)
 	s.registerDiscussionReview(mux)
 	s.registerInteractions(mux)

@@ -134,6 +134,7 @@ func run(ctx context.Context, args []string) error {
 	stopVirginEpoch,e:=startOrdinaryVirginEpochWriter(ctx,&server);if e!=nil{return e};defer stopVirginEpoch()
 	stopFenceWriter,e:=startOrdinaryQuietFenceWriter(ctx,&server);if e!=nil{return e};defer stopFenceWriter()
 	stopMention,e:=startOrdinaryMentionRuntime(ctx,&server);if e!=nil{return e};defer stopMention()
+	stopMentionSource,e:=startOrdinaryMentionSource(ctx,&server);if e!=nil{return e};defer stopMentionSource()
 	if err := server.ConfigureOrdinaryChannelInfo(ctx, secret, os.Getenv("PHARA_MESSENGER_CHANNEL_INFO_ENABLED")); err != nil { return err }
 	if err := server.ConfigureOrdinaryDiscussions(ctx, os.Getenv("PHARA_MESSENGER_DISCUSSIONS_ENABLED")); err != nil { return err }
 	// Uploads are opt-in only after verified independent DB/probe volume disk
