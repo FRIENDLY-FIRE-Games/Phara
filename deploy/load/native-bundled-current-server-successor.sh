@@ -5,9 +5,10 @@
 set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$PHARA_MODE1_CURRENT_FIXTURE" == 1 && "$PHARA_BUNDLED_UI" == 1 && "$PHARA_MODE1_EXPECT_DELTA" == 1 && "$#" == 1 ]]
 case "$1" in windows|android) export PHARA_MODE1_PLATFORM="$1";; *) exit 2;; esac
+[[ "$PHARA_MODE1_PLATFORM" == android && "${PHARA_MODE1_EXPECT_DISCUSSIONS:-}" == 1 ]]
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 server=$(realpath "$root/server-under-test")
-pin=$(node "$root/clients/release/native-bundled-server-successor.cjs")
+pin=$(node "$root/clients/release/native-bundled-fixture-server.cjs")
 field(){ jq -er --arg key "$1" '.[$key]' <<< "$pin"; }
 source=$(field source);tree=$(field tree);config=$(field appConfigID);manifest=$(field appManifestID)
 [[ "$server" == "$root/server-under-test" && "$(git -C "$server" rev-parse HEAD)" == "$source" && "$(git -C "$server" rev-parse HEAD^{tree})" == "$tree" ]]
