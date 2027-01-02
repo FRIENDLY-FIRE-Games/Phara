@@ -13,7 +13,7 @@ import (
 	"phara/internal/platform"
 	"phara/internal/presence"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema74"
+	"phara/internal/schema75"
 )
 
 type prospectiveMutationBinding struct {
@@ -101,7 +101,7 @@ func advanceProspectiveMutationFence(ctx context.Context, tx pgx.Tx, b prospecti
 // derive or create epoch approval here; its receipt must have been verified
 // separately when committed. Refuse an all-zero receipt and unknown epoch.
 func admitProspectiveMutation(ctx context.Context,tx pgx.Tx,b prospectiveMutationBinding)error {
-	if e:=schema74.CheckOwnerTx(ctx,tx);e!=nil{return errProspectivePolicy}
+	if e:=schema75.CheckOwnerTx(ctx,tx);e!=nil{return errProspectivePolicy}
 	if e:=lockProspectiveEpochActual(ctx,tx,b.Scope,b.Incarnation,b.DeliveryEpoch);e!=nil{return e}
 	var current bool
 	if e:=tx.QueryRow(ctx,"SELECT true FROM public.phara_quiet_prospective_epochs e JOIN public.phara_draft_quiet_fence_outbox p ON p.event_id=e.predecessor_event WHERE e.delivery_epoch=$1::uuid AND e.server_scope=$2::uuid AND e.presence_incarnation=$3::uuid AND e.retired_at IS NULL AND e.committed_at IS NOT NULL AND e.writer_receipt_sha256<>decode(repeat('00',32),'hex') AND e.predecessor_disposition='unconfirmed' AND p.server_scope=e.server_scope AND p.drain_state='unconfirmed' AND p.drain_terminal_at IS NOT NULL FOR SHARE OF p",b.DeliveryEpoch,b.Scope,b.Incarnation).Scan(&current);e!=nil||!current{return errProspectivePolicy}

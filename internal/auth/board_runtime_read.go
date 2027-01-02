@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"phara/internal/schema74"
+	"phara/internal/schema75"
 	"phara/internal/visualboard"
 	"strconv"
 )
@@ -13,7 +13,7 @@ import (
 // policy provisioning or migration registration. A deployment lacking the
 // reviewed additive schema refuses startup if someone enables this flag.
 // Set to the exact managed workspace migration only in the grouped migration/recovery release.
-const visualBoardRegisteredSchema int = schema74.OwnerVersion
+const visualBoardRegisteredSchema int = schema75.OwnerVersion
 
 func (s *Service) EnableVisualBoardRead(ctx context.Context) error {
 	if visualBoardRegisteredSchema == 0 {
@@ -22,7 +22,7 @@ func (s *Service) EnableVisualBoardRead(ctx context.Context) error {
 	if s.db == nil {
 		return errors.New("visual board read schema unavailable")
 	}
-	if err := schema74.CheckOwner(ctx, s.db); err != nil {
+	if err := schema75.CheckOwner(ctx, s.db); err != nil {
 		return errors.New("visual board measured schema unavailable")
 	}
 	var version int
@@ -51,7 +51,7 @@ func (s *Service) EnableVisualBoardComments(ctx context.Context) error {
 	if !s.visualBoardReadEnabled || s.db == nil {
 		return errors.New("visual board comments schema unavailable")
 	}
-	if err := schema74.CheckOwner(ctx, s.db); err != nil {
+	if err := schema75.CheckOwner(ctx, s.db); err != nil {
 		return errors.New("visual board measured schema unavailable")
 	}
 	var version int
@@ -96,7 +96,7 @@ func (s *Service) EnableVisualBoardLive(ctx context.Context) error {
 	if s.visualBoardLiveHandler != nil {
 		return nil
 	}
-	if err := schema74.CheckOwner(ctx, s.db); err != nil {
+	if err := schema75.CheckOwner(ctx, s.db); err != nil {
 		return errors.New("visual board measured schema unavailable")
 	}
 	var version int

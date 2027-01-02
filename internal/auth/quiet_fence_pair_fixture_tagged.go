@@ -15,7 +15,7 @@ import (
 	"phara/internal/platform"
 	"phara/internal/presence"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema74"
+	"phara/internal/schema75"
 )
 type QuietFencePairReviewFixture struct{
 	Seed quietdelivery.ProspectiveFenceSeed
@@ -30,7 +30,7 @@ func NewQuietFencePairReviewFixture(ctx context.Context,db *pgxpool.Pool,tickets
 	if os.Getenv("PHARA_QUIET_FENCE_PAIR_FIXTURE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||db==nil||len(eventKey)!=ed25519.PrivateKeySize||len(writer)!=ed25519.PublicKeySize||!platform.ValidID(instance){return f,errProspectivePolicy}
 	var ready bool
 	if e:=db.QueryRow(ctx,"SELECT current_user='phara' AND current_database()='phara' AND current_user=session_user AND (SELECT max(version) FROM phara_schema_migrations)=74 AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')='phara-signed-fence-synthetic-fixture') AND to_regclass('public.quiet_owner_synthetic_fixture') IS NULL AND NOT EXISTS(SELECT 1 FROM phara_accounts) AND NOT EXISTS(SELECT 1 FROM phara_platform_config WHERE capture_enabled) AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs)").Scan(&ready);e!=nil||!ready{return f,errProspectivePolicy}
-	if e:=schema74.CheckOwner(ctx,db);e!=nil{return f,e}
+	if e:=schema75.CheckOwner(ctx,db);e!=nil{return f,e}
 	f.Seed.Binding=quietdelivery.ProspectiveFenceBinding{DeliveryEpoch:platform.RandomID(),WriterInstance:instance}
 	copy(f.Seed.OwnerKey[:],eventKey.Public().(ed25519.PublicKey));copy(f.Seed.WriterKey[:],writer)
 	f.PreviousEvent=platform.RandomID()

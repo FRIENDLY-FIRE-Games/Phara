@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
 	"phara/internal/presence"
-	"phara/internal/schema74"
+	"phara/internal/schema75"
 )
 
 // New independent invocation on a fresh marked actual 74 owner fixture.
@@ -29,7 +29,7 @@ func TestProspectivePolicyMutationActualPostgres(t *testing.T) {
 	db,e:=pgxpool.NewWithConfig(ctx,cfg);if e!=nil{t.Fatal(e)};defer db.Close()
 	var ready bool
 	if e=db.QueryRow(ctx,"SELECT current_user='phara' AND current_database()='phara' AND current_user=session_user AND inet_client_addr() IS NULL AND (SELECT max(version) FROM phara_schema_migrations)=74 AND NOT EXISTS(SELECT 1 FROM phara_accounts) AND NOT EXISTS(SELECT 1 FROM phara_platform_config WHERE capture_enabled) AND to_regclass('public.quiet_owner_synthetic_fixture') IS NULL AND COALESCE(shobj_description((SELECT oid FROM pg_database WHERE datname=current_database()),'pg_database'),'')='phara-quiet-policy-mutation-synthetic-fixture' AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs)").Scan(&ready);e!=nil||!ready{t.Fatal("not empty marked synthetic fixture",e)}
-	if e=schema74.CheckOwner(ctx,db);e!=nil{t.Fatal("exact 74 catalogue required",e)}
+	if e=schema75.CheckOwner(ctx,db);e!=nil{t.Fatal("exact 74 catalogue required",e)}
 	exec:=func(sql string,args ...any){t.Helper();if _,e:=db.Exec(ctx,sql,args...);e!=nil{t.Fatal("fixture operation",e)}}
 	var b prospectiveMutationBinding
 	if e=db.QueryRow(ctx,"SELECT p.server_scope::text,e.incarnation::text FROM phara_platform_config p CROSS JOIN phara_presence_review_epoch e WHERE p.singleton AND e.singleton AND e.phase='open'").Scan(&b.Scope,&b.Incarnation);e!=nil{t.Fatal(e)}

@@ -21,7 +21,7 @@ import (
 
 	"phara/internal/platform"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema74"
+	"phara/internal/schema75"
 )
 const workspaceAlertBrowserFixtureOrigin="http://127.0.0.1:19092"
 type WorkspaceAlertBrowserFixture struct{
@@ -38,7 +38,7 @@ func NewWorkspaceAlertBrowserFixture(ctx context.Context,f QuietEpochAdmissionFi
 	db:=f.s.db
 	var ready bool
 	if e:=db.QueryRow(ctx,`SELECT current_user='phara' AND current_database()='phara' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')='phara-signed-fence-synthetic-fixture') AND (SELECT count(*) FROM phara_accounts)=1 AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs) AND NOT EXISTS(SELECT 1 FROM phara_task_notifications)`).Scan(&ready);e!=nil||!ready{return out,errProspectivePolicy}
-	if e:=schema74.CheckOwner(ctx,db);e!=nil{return out,e}
+	if e:=schema75.CheckOwner(ctx,db);e!=nil{return out,e}
 	// Both actual human choices exist BEFORE seed snapshot/approval.
 	account:=func(email string)(int64,string,error){
 		var id int64
