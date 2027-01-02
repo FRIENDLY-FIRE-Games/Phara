@@ -1,0 +1,38 @@
+"use strict";
+const {test}=require("node:test"),assert=require("node:assert/strict"),{createHash,generateKeyPairSync,sign}=require("node:crypto");
+const R=require("./native-publication-retry-review.cjs"),L=require("./native-only-release-review.cjs"),P=require("./platform-release.cjs"),{signedPayload}=require("./manifest.cjs");
+const keys=generateKeyPairSync("rsa",{modulusLength:2048}),keyBytes=keys.publicKey.export({format:"der",type:"spki"}),key=keyBytes.toString("base64"),sha=b=>createHash("sha256").update(b).digest("hex"),h=x=>x.repeat(64),repo={id:1480755663,full_name:"FRIENDLY-FIRE-Games/Phara"},now=1798761600000,start="2027-01-01T00:00:00Z",end="2027-01-01T00:10:00Z",source=h("a"),tree=h("b"),anchors=h("c"),nonce=h("d"),asset=h("e"),cert=h("f");
+const stable=v=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
+function signed(platform,build,digest=asset,size=42){const r={platform,version:"1.0."+build,build,size,sha256:digest};r.signature=sign("sha256",Buffer.from(signedPayload(r)),keys.privateKey).toString("base64");return r;}
+function fixture(platform="windows"){
+ const pin={source,tree,platform,build:15608,mode:"0",run:90,runNumber:11,attempt:1,receiptArtifactId:100,receiptArtifactDigest:h("1"),receiptSHA:""};
+ const current={source,platform,build:15608,mode:"0",run:90,runNumber:11,attempt:3,key,cert,nonce};
+ const receipt={format:1,source,tree,platform,build:15608,mode:"0",run:90,runNumber:11,attempt:1,artifactId:101,artifactDigest:h("2"),artifactSHA:asset,artifactBytes:42,cert,keySHA:sha(keyBytes),originalAnchors:anchors,originalObservation:h("3"),reviewDigest:h("4"),compatibilityRun:7,...(platform==="android"?{unsignedId:102,unsignedDigest:h("5"),unsignedSHA:h("6")}:{})};
+ let raw=Buffer.from(R.canonical(receipt));pin.receiptSHA=sha(raw);
+ const admission={source,platform,mode:"0",server:L.LIVE,reviewDigest:receipt.reviewDigest,compatibilityRun:receipt.compatibilityRun};
+ const runs={1:{id:90,run_number:11,run_attempt:1,head_sha:source,head_branch:"main",path:".github/workflows/native-platform-release-workflow.yml",event:"workflow_dispatch",repository:repo,head_repository:repo,status:"completed",conclusion:"failure",run_started_at:start,updated_at:end}};
+ runs[3]={...runs[1],run_attempt:3,status:"in_progress",conclusion:null,run_started_at:end,updated_at:end};
+ const step=name=>({name,status:"completed",conclusion:"success",started_at:start,completed_at:end});
+ let id=1;const job=(name,names,conclusion="success")=>({name,id:id++,runner_id:1,run_id:90,run_attempt:1,head_sha:source,status:"completed",conclusion,started_at:start,completed_at:end,steps:names.map(step)});
+ const rows=[job("prepare",["Test release and selected platform contracts","Prepare exact selected release admission"]),job("native-observe",["Authenticate native-only compatible server before signing"]),job("windows",["Build and verify exact Windows installer"],platform==="windows"?"success":"skipped"),job("android-build",["Test and assemble unsigned APK (no production secrets)"],platform==="android"?"success":"skipped"),job("android-sign",["Prepare signer and verify exact unsigned artifact","Sign verified APK using stable protected identity"],platform==="android"?"success":"skipped"),job("producer-attest",["Upload immutable selected producer attestation"])];
+ const art=(id,digest,name)=>({id,digest:"sha256:"+digest,name,expired:false,size_in_bytes:100,workflow_run:{id:90,head_sha:source,head_branch:"main",repository_id:repo.id,head_repository_id:repo.id}});
+ const arts={100:art(100,h("1"),"phara-native-producer-1"),101:art(101,h("2"),"phara-"+platform+"-1"),102:art(102,h("5"),"phara-android-unsigned-1")};
+ const other=platform==="windows"?"android":"windows",obs={anchors,builds:{[platform]:15605,[other]:15699},catalog:{[platform]:signed(platform,15605),[other]:signed(other,15699)},format:1,nonce,observedAt:now,release:L.LIVE,schema:{workspace:72,messenger:11},source};
+ const history=[{tag_name:other+"-v1.0.15699",draft:false,prerelease:false}];
+ const io={main:()=>source,head:()=>source,tree:()=>tree,commit:()=>({sha:source,tree:{sha:tree},verification:{verified:true,reason:"valid"}}),tag:()=>({ref:"refs/tags/"+P.tag(platform,pin.build),object:{type:"commit",sha:source}}),run:a=>runs[a],jobs:()=>({total_count:rows.length,jobs:rows}),artifact:id=>arts[id],readVerifiedAttestation:()=>raw,admission:()=>admission,verifyOriginalPackage:()=>({sha:asset,size:42,unsignedSHA:h("6"),cert}),freshObservation:()=>JSON.stringify(stable(obs)),releaseHistory:()=>history,priorPublicationState:()=>"failed-without-successful-publication",verifiedExistingPublication:()=>({releaseId:88,artifactSHA:asset,size:42,actualUniquePublication:true})};
+ return {pin,current,receipt,admission,runs,rows,arts,obs,history,io,replaceReceipt(x){raw=Buffer.from(R.canonical(x));pin.receiptSHA=sha(raw);}};
+}
+const disposition=f=>R.disposition(f.pin,f.current,f.io,now);
+test("same run distinct original/current attempt, genuine fresh signed observation, selected-only floor",()=>{for(const p of ["windows","android"]){const f=fixture(p);assert.equal(disposition(f),"review-publication-retry");assert.equal(f.pin.attempt,1);assert.equal(f.current.attempt,3);}});
+test("foreign run, artifact, copied original job, missing original receipt and current signed main/tag/key drift",()=>{
+ for(const change of [f=>f.current.run++,f=>f.current.attempt=1,f=>f.runs[1].run_attempt=2,f=>f.runs[3].head_sha=h("1"),f=>f.rows[0].run_attempt=2,f=>f.rows[1].started_at="2026-12-31T23:59:59Z",f=>f.rows[5].conclusion="skipped",f=>f.rows.push({...f.rows[0]}),f=>f.arts[100].expired=true,f=>f.arts[101].digest="sha256:"+h("0"),f=>f.arts[101].workflow_run.id=91,f=>f.pin.receiptSHA=h("0"),f=>f.io.main=()=>h("0"),f=>f.io.tag=()=>({ref:"refs/tags/windows-v1.0.15608",object:{type:"commit",sha:h("0")}}),f=>f.admission.reviewDigest=h("0"),f=>f.current.cert=h("0"),f=>f.io.verifyOriginalPackage=()=>({sha:h("0"),size:42})]){const f=fixture();change(f);assert.throws(()=>disposition(f));}
+ const f=fixture("android");f.io.verifyOriginalPackage=()=>({sha:asset,size:42,unsignedSHA:h("0"),cert});assert.throws(()=>disposition(f));
+});
+test("fresh receipt nonce, anchor, age, signed catalog and floor negatives",()=>{
+ for(const change of [f=>f.obs.nonce=h("0"),f=>f.obs.anchors=h("0"),f=>f.obs.observedAt=now-120001,f=>f.obs.catalog.windows.signature="bad",f=>{f.obs.builds.windows=15608;f.obs.catalog.windows=signed("windows",15608);},f=>f.history.push({tag_name:"windows-v1.0.15609",draft:false,prerelease:false}),f=>f.io.priorPublicationState=()=>"uncertain-partial-publication"]){const f=fixture();change(f);assert.throws(()=>disposition(f));}
+});
+test("partial existing release blocks; actual existing exact release can only mirror or verify already-mirrored",()=>{
+ const add=f=>f.history.push({id:88,tag_name:"windows-v1.0.15608",draft:false,prerelease:false,immutable:true});
+ for(const change of [f=>{add(f);f.history.at(-1).draft=true;},f=>{add(f);f.history.at(-1).immutable=false;},f=>{add(f);add(f);},f=>{add(f);f.io.verifiedExistingPublication=()=>null;},f=>{add(f);f.io.verifiedExistingPublication=()=>({releaseId:88,artifactSHA:h("1"),size:42,actualUniquePublication:true});},f=>{add(f);f.obs.builds.windows=15608;f.obs.catalog.windows=signed("windows",15608,h("1"));}]){const f=fixture();change(f);assert.throws(()=>disposition(f));}
+ const f=fixture();add(f);assert.equal(disposition(f),"review-mirror-only");f.obs.builds.windows=15608;f.obs.catalog.windows=signed("windows",15608);assert.equal(disposition(f),"review-already-mirrored-verify-only");
+});
