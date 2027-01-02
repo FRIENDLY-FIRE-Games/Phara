@@ -31,12 +31,13 @@ final class MessengerHistoryCrypto {
         }catch(Exception e){return null;}
     }
     static final class Scope {
-        final String origin,server,profile,channel,proof;final long account;
-        Scope(String origin,String server,String profile,long account,String channel,String proof){
-            need(origin!=null&&origin.equals(ServerAddress.canonical(origin))&&uuid(server)&&profile!=null&&profile.startsWith("phara-")&&uuid(profile.substring(6))&&TaskPageRepresentation.positive(account)&&uuid(channel)&&proof(proof));
-            this.origin=origin;this.server=server;this.profile=profile;this.account=account;this.channel=channel;this.proof=proof;
+        final String origin,server,profile,channel,proof;final long account,before;
+        Scope(String origin,String server,String profile,long account,String channel,String proof){this(origin,server,profile,account,channel,proof,0);}
+        Scope(String origin,String server,String profile,long account,String channel,String proof,long before){
+            need(origin!=null&&origin.equals(ServerAddress.canonical(origin))&&uuid(server)&&profile!=null&&profile.startsWith("phara-")&&uuid(profile.substring(6))&&TaskPageRepresentation.positive(account)&&uuid(channel)&&proof(proof)&&(before==0||TaskPageRepresentation.positive(before)));
+            this.origin=origin;this.server=server;this.profile=profile;this.account=account;this.channel=channel;this.proof=proof;this.before=before;
         }
-        byte[] namespace(){return ("phara-messenger-history-v2\0"+origin+"\0"+server+"\0"+profile+"\0"+account+"\0"+channel).getBytes(StandardCharsets.UTF_8);}
+        byte[] namespace(){return ((before==0?"phara-messenger-history-v2":"phara-messenger-older-history-v1")+"\0"+origin+"\0"+server+"\0"+profile+"\0"+account+"\0"+channel+(before==0?"":"\0"+before)).getBytes(StandardCharsets.UTF_8);}
         String id(){try{byte[] hash=MessageDigest.getInstance("SHA-256").digest(namespace());StringBuilder b=new StringBuilder();for(byte x:hash)b.append(String.format(java.util.Locale.ROOT,"%02x",x&255));return b.toString();}catch(Exception e){throw new IllegalStateException(e);}}
         byte[] aad(){byte[] n=namespace(),p=proof.getBytes(StandardCharsets.US_ASCII);return ByteBuffer.allocate(n.length+1+p.length).put(n).put((byte)0).put(p).array();}
     }

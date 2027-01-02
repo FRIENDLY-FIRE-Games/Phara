@@ -186,10 +186,11 @@ public final class MainActivity extends Activity {
         final CookieManager manager;
         final MessengerHistoryBroker.Binding initial;
         final String initialCookie;
+        final long before;
         final JavaScriptReplyProxy reply; final String requestId;
         volatile boolean cancelled;
-        PendingMessengerHistory(LiveTab item,JavaScriptReplyProxy reply,String requestId) throws Exception {
-            this.item=item;this.reply=reply;this.requestId=requestId;
+        PendingMessengerHistory(LiveTab item,JavaScriptReplyProxy reply,String requestId,long before) throws Exception {
+            this.item=item;this.reply=reply;this.requestId=requestId;this.before=before;
             manager=WebViewCompat.getProfile(item.view).getCookieManager();
             initial=captureUI();
             initialCookie=currentCookieUI();
@@ -209,7 +210,7 @@ public final class MainActivity extends Activity {
             if(MessengerHistoryCrypto.channel(item.server.origin,item.tab.id,url)==null)
                 throw new SecurityException("cache-route");
             return new MessengerHistoryBroker.Binding(item.server.origin,item.server.profile,item.tab.id,url,item.badgeAccountId,
-                item.generation,manager);
+                item.generation,manager,before);
         }
         private String currentCookieUI(){
             if(!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))return null;
@@ -236,7 +237,7 @@ public final class MainActivity extends Activity {
             try {
                 if(pendingMessengerHistory!=this||!initial.same(captureUI())||!initialCookie.equals(cookie(initial)))return;
                 JSONObject message=newMessage("messengerHistoryResult").put("id",requestId);
-                if(result!=null)message.put("page",result.page).put("source",result.source).put("serverScope",result.serverScope).put("accountId",result.accountId).put("channelId",result.channelId);
+                if(result!=null)message.put("page",result.page).put("source",result.source).put("serverScope",result.serverScope).put("accountId",result.accountId).put("channelId",result.channelId).put("before",result.before);
                 else message.put("page",JSONObject.NULL);
                 reply.postMessage(message.toString());
             }catch(Exception denied){/* fail closed */}
@@ -379,7 +380,7 @@ public final class MainActivity extends Activity {
     private void invalidateTaskPageCache(){
         invalidateLibraryPageCache();
         cancelTaskPage(null);if(taskPageExecutor==null)return;
-        try{taskPageExecutor.execute(()->{boolean tasks=false,history=false,list=false,personal=false;try{tasks=new AndroidTaskPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{history=new AndroidMessengerHistoryStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{list=new AndroidMessengerMemberListStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{personal=new AndroidWorkspacePersonalPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}if(!tasks||!history||!list||!personal)taskPageCacheFailed=true;});}catch(Exception denied){taskPageCacheFailed=true;}
+        try{taskPageExecutor.execute(()->{boolean tasks=false,history=false,olderHistory=false,list=false,personal=false;try{tasks=new AndroidTaskPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{history=new AndroidMessengerHistoryStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{olderHistory=new AndroidMessengerOlderHistoryStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{list=new AndroidMessengerMemberListStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{personal=new AndroidWorkspacePersonalPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}if(!tasks||!history||!olderHistory||!list||!personal)taskPageCacheFailed=true;});}catch(Exception denied){taskPageCacheFailed=true;}
     }
     private void handleTaskPage(LiveTab item,String data,JavaScriptReplyProxy reply){
         if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingWorkspacePersonalPage!=null)return;
@@ -404,11 +405,12 @@ public final class MainActivity extends Activity {
         if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingWorkspacePersonalPage!=null)return;
         try{
             JSONObject request=new JSONObject(data);String id=request.optString("id");
-            if(request.length()!=2||!"read".equals(request.optString("action"))||!TaskPageRepresentation.uuid(id))return;
-            PendingMessengerHistory pending=new PendingMessengerHistory(item,reply,id);pendingMessengerHistory=pending;
+            if(!TaskPageRepresentation.uuid(id))return;
+            String action=request.optString("action");long before=0;if("readOlder".equals(action)){Object raw=request.opt("before");if(request.length()!=3||!(raw instanceof Integer||raw instanceof Long)||!TaskPageRepresentation.positive(((Number)raw).longValue()))return;before=((Number)raw).longValue();}else if(!"read".equals(action)||request.length()!=2)return;
+            PendingMessengerHistory pending=new PendingMessengerHistory(item,reply,id,before);pendingMessengerHistory=pending;
             taskPageExecutor.execute(()->{
                 MessengerHistoryBroker.Result result=null;
-                try{if(!pending.cancelled&&!taskPageCacheFailed)result=new MessengerHistoryBroker(pending,new MessengerHistoryHttpsTransport(),new AndroidMessengerHistoryStore(getApplicationContext())).read();}catch(Exception denied){}
+                try{if(!pending.cancelled&&!taskPageCacheFailed)result=new MessengerHistoryBroker(pending,new MessengerHistoryHttpsTransport(),(pending.before>0?new AndroidMessengerOlderHistoryStore(getApplicationContext()):new AndroidMessengerHistoryStore(getApplicationContext()))).read();}catch(Exception denied){}
                 MessengerHistoryBroker.Result completed=result;handler.post(()->pending.finish(completed));
             });
         }catch(Exception denied){if(pendingMessengerHistory!=null&&pendingMessengerHistory.item==item)pendingMessengerHistory=null;}

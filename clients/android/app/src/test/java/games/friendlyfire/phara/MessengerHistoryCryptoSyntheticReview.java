@@ -23,8 +23,11 @@ public final class MessengerHistoryCryptoSyntheticReview {
             MessengerHistoryCrypto.Scope changed=new MessengerHistoryCrypto.Scope(ORIGIN,SERVER,PROFILE,7,CHANNEL,"B".repeat(43)),other=new MessengerHistoryCrypto.Scope(ORIGIN,SERVER,PROFILE,8,CHANNEL,PROOF);
             need(s.id().equals(changed.id())&&!s.id().equals(other.id()));
             for(MessengerHistoryCrypto.Scope wrong:new MessengerHistoryCrypto.Scope[]{changed,other,new MessengerHistoryCrypto.Scope(ORIGIN.replace("8443","8444"),SERVER,PROFILE,7,CHANNEL,PROOF)})try{MessengerHistoryCrypto.open(wrong,k,a);throw new AssertionError();}catch(java.security.GeneralSecurityException expected){}
+            MessengerHistoryCrypto.Scope older=new MessengerHistoryCrypto.Scope(ORIGIN,SERVER,PROFILE,7,CHANNEL,PROOF,5),olderOther=new MessengerHistoryCrypto.Scope(ORIGIN,SERVER,PROFILE,7,CHANNEL,PROOF,10),olderChanged=new MessengerHistoryCrypto.Scope(ORIGIN,SERVER,PROFILE,7,CHANNEL,"B".repeat(43),5);
+            need(!older.id().equals(s.id())&&!older.id().equals(olderOther.id())&&older.id().equals(olderChanged.id()));byte[] olderSealed=MessengerHistoryCrypto.seal(older,k,body);Files.write(file,olderSealed);need(Arrays.equals(body,MessengerHistoryCrypto.open(older,k,Files.readAllBytes(file))));
+            for(MessengerHistoryCrypto.Scope wrong:new MessengerHistoryCrypto.Scope[]{s,olderOther,olderChanged})try{MessengerHistoryCrypto.open(wrong,k,olderSealed);throw new AssertionError();}catch(java.security.GeneralSecurityException expected){}
             a[a.length-1]^=1;try{MessengerHistoryCrypto.open(s,k,a);throw new AssertionError();}catch(java.security.GeneralSecurityException expected){}
-            System.out.println("PASS Messenger scoped AEAD actual file reopen, proof/account/port mismatch, tamper, nonce, canonical route");
+            System.out.println("PASS Messenger scoped AEAD actual file reopen, proof/account/port/before mismatch, recent/older separation, tamper, nonce, canonical route");
         }finally{Files.delete(file);}
     }
 }

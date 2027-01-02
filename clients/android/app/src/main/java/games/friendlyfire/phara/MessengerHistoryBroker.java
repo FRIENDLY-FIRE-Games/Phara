@@ -10,19 +10,20 @@ import static games.friendlyfire.phara.MessengerHistoryCrypto.need;
 /** Fixed recent-history native broker. It releases only fresh authenticated representations. */
 final class MessengerHistoryBroker {
     static final class Binding {
-        final String origin,profile,tab,url,channel;final long account,generation;final Object profileIdentity;
-        Binding(String origin,String profile,String tab,String url,long account,long generation,Object manager){
+        final String origin,profile,tab,url,channel;final long account,generation,before;final Object profileIdentity;
+        Binding(String origin,String profile,String tab,String url,long account,long generation,Object manager){this(origin,profile,tab,url,account,generation,manager,0);}
+        Binding(String origin,String profile,String tab,String url,long account,long generation,Object manager,long before){
             channel=MessengerHistoryCrypto.channel(origin,tab,url);
-            need(origin!=null&&origin.equals(ServerAddress.canonical(origin))&&NativeProtocol.profileSupported(true,origin,profile)&&!"legacy".equals(profile)&&channel!=null&&TaskPageRepresentation.positive(account)&&generation>=0&&manager!=null);
-            this.origin=origin;this.profile=profile;this.tab=tab;this.url=url;this.account=account;this.generation=generation;this.profileIdentity=manager;
+            need(origin!=null&&origin.equals(ServerAddress.canonical(origin))&&NativeProtocol.profileSupported(true,origin,profile)&&!"legacy".equals(profile)&&channel!=null&&TaskPageRepresentation.positive(account)&&generation>=0&&manager!=null&&(before==0||TaskPageRepresentation.positive(before)));
+            this.origin=origin;this.profile=profile;this.tab=tab;this.url=url;this.account=account;this.generation=generation;this.profileIdentity=manager;this.before=before;
         }
-        boolean same(Binding b){return b!=null&&profileIdentity==b.profileIdentity&&account==b.account&&generation==b.generation&&origin.equals(b.origin)&&profile.equals(b.profile)&&tab.equals(b.tab)&&url.equals(b.url)&&channel.equals(b.channel);}
+        boolean same(Binding b){return b!=null&&profileIdentity==b.profileIdentity&&account==b.account&&generation==b.generation&&before==b.before&&origin.equals(b.origin)&&profile.equals(b.profile)&&tab.equals(b.tab)&&url.equals(b.url)&&channel.equals(b.channel);}
     }
     interface Host{Binding capture()throws Exception;String cookie(Binding b)throws Exception;}
-    interface Transport{Reply get(Binding b,String cookie,String route)throws Exception;}
-    interface Store{byte[] read(MessengerHistoryCrypto.Scope s);boolean write(MessengerHistoryCrypto.Scope s,byte[] body,Runnable current);void remove(MessengerHistoryCrypto.Scope s);boolean invalidateAll();}
-    static final class Reply{final int status;final String cacheControl;final byte[] body;Reply(int s,String c,byte[] b){status=s;cacheControl=c;body=b;}}
-    static final class Result{final JSONObject page;final String source,serverScope,channelId;final long accountId;Result(JSONObject p,String s,String server,Binding b){page=p;source=s;serverScope=server;channelId=b.channel;accountId=b.account;}}
+    interface Transport{Reply get(Binding b,String cookie,String route)throws Exception;default Reply getConditional(Binding b,String cookie,String route,String etag)throws Exception{return get(b,cookie,route);} }
+    interface Store{byte[] read(MessengerHistoryCrypto.Scope s);boolean write(MessengerHistoryCrypto.Scope s,byte[] body,Runnable current);void remove(MessengerHistoryCrypto.Scope s);boolean invalidateAll();default void touch(MessengerHistoryCrypto.Scope s,Runnable current){current.run();}}
+    static final class Reply{final int status;final String cacheControl,etag,cursor;final byte[] body;Reply(int s,String c,byte[] b){this(s,c,b,null,null);}Reply(int s,String c,byte[] b,String tag){this(s,c,b,tag,null);}Reply(int s,String c,byte[] b,String tag,String cursor){status=s;cacheControl=c;body=b;etag=tag;this.cursor=cursor;}}
+    static final class Result{final JSONObject page;final String source,serverScope,channelId;final long accountId,before;Result(JSONObject p,String s,String server,Binding b){page=p;source=s;serverScope=server;channelId=b.channel;accountId=b.account;before=b.before;}}
     private final Host host;private final Transport transport;private final Store store;
     MessengerHistoryBroker(Host h,Transport t,Store s){host=h;transport=t;store=s;}
     private static boolean uuid(Object v){return v instanceof String&&MessengerHistoryCrypto.uuid((String)v);}
@@ -98,9 +99,56 @@ final class MessengerHistoryBroker {
         JSONObject a=get(b,cookie,"/channels/"+b.channel+"/cache-access"+(ids.isEmpty()?"":"?ids="+ids));shape(a,"accountId serverScope channelId membershipProof statuses","");
         need(number(a,"accountId",1)==b.account&&server.equals(string(a,"serverScope"))&&b.channel.equals(string(a,"channelId"))&&MessengerHistoryCrypto.proof(string(a,"membershipProof")));array(a,"statuses");return a;
     }
+    static boolean historyTag(String tag){return tag!=null&&tag.matches("\"phara-history-(?:body-)?v1-[a-f0-9]{64}\"");}
+    private static boolean bodyTag(String tag){return tag!=null&&tag.startsWith("\"phara-history-body-v1-");}
+    private static Long cursorHeader(String value){try{if(value==null||!value.matches("0|[1-9][0-9]{0,15}"))return null;long n=Long.parseLong(value);return n<=TaskPageRepresentation.MAX_SAFE?n:null;}catch(Exception invalid){return null;}}
+    private static JSONObject olderRecord(JSONObject raw,String channel,long before)throws Exception{
+        need(TaskPageRepresentation.positive(before));JSONObject r=record(raw,channel);JSONArray rows=array(r,"messages");
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);need(number(row,"messageSeq",1)<before);if(row.has("attachments")){JSONArray a=array(row,"attachments");for(int k=0;k<a.length();k++)shape(a.getJSONObject(k),"id filename size contentType","presentation");}}
+        return r;
+    }
+    private static JSONObject olderSnapshot(JSONObject raw,String channel,long before)throws Exception{
+        shape(raw,"messages serverCursor more","before");JSONArray rows=array(raw,"messages");boolean more=bool(raw,"more");
+        need(rows.length()<=50&&(!more||rows.length()>0)&&raw.has("before")==more);
+        if(more)need(number(raw,"before",1)==number(rows.getJSONObject(0),"messageSeq",1));
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);shape(row,"id channelId messageSeq authorId createdAt version schemaVersion body plainText","attachments clientMessageId receiptToken receiptSummary");need(number(row,"messageSeq",1)<before);if(row.has("attachments")){JSONArray a=array(row,"attachments");for(int k=0;k<a.length();k++)shape(a.getJSONObject(k),"id filename size contentType","presentation");}if(row.has("receiptToken"))need(MessengerHistoryCrypto.proof(string(row,"receiptToken")));if(row.has("receiptSummary"))receiptSummary(object(row,"receiptSummary"));}
+        return olderRecord(snapshot(raw,channel),channel,before);
+    }
+    private static JSONObject olderStored(JSONObject raw,String channel,long before)throws Exception{
+        shape(raw,"schema before etag record","");need(number(raw,"schema",1)==1&&number(raw,"before",1)==before&&historyTag(string(raw,"etag")));return new JSONObject().put("etag",raw.get("etag")).put("record",olderRecord(object(raw,"record"),channel,before));
+    }
+    private Reply olderGet(Binding b,String cookie,String route,String tag)throws Exception{
+        current(b,cookie);Reply r=transport.getConditional(b,cookie,route,tag);current(b,cookie);need(r!=null);if(r.status!=200&&r.status!=304)throw new Denied(r.status);return r;
+    }
+    private Result readOlder(Binding b){
+        MessengerHistoryCrypto.Scope scope=null;byte[] priorBytes=null,serial=null;
+        try{String cookie=NativeProtocol.sessionCookie(host.cookie(b));need(cookie!=null);current(b,cookie);String server=session(b,cookie);JSONObject grant=access(b,cookie,server,"");need(array(grant,"statuses").length()==0);
+            scope=new MessengerHistoryCrypto.Scope(b.origin,server,b.profile,b.account,b.channel,string(grant,"membershipProof"),b.before);current(b,cookie);
+            priorBytes=store.read(scope);JSONObject prior=null;String tag=null;
+            if(priorBytes!=null)try{prior=olderStored(parse(priorBytes),b.channel,b.before);tag=string(prior,"etag");}catch(Exception invalid){current(b,cookie);store.remove(scope);}
+            String route="/channels/"+b.channel+"/messages?before="+b.before+"&limit=50";Reply r=olderGet(b,cookie,route,tag);JSONObject next;String source;
+            Long freshCursor=cursorHeader(r.cursor);boolean matched=r.status==304&&prior!=null&&tag!=null&&tag.equals(r.etag)&&"no-store".equals(r.cacheControl)&&(r.body==null||r.body.length==0)&&(bodyTag(tag)?freshCursor!=null:r.cursor==null);
+            if(matched){next=object(prior,"record");if(bodyTag(tag))next.put("cursor",freshCursor);source="older-304";}else{
+                if(r.status==304){store.remove(scope);r=olderGet(b,cookie,route,null);}
+                if(r.status!=200||!"no-store".equals(r.cacheControl)||!historyTag(r.etag)){store.remove(scope);return null;}
+                try{next=olderSnapshot(parse(r.body),b.channel,b.before);Long currentCursor=cursorHeader(r.cursor);if(bodyTag(r.etag)?currentCursor==null||currentCursor.longValue()!=number(next,"cursor",0):r.cursor!=null){store.remove(scope);return null;}}catch(Exception invalid){store.remove(scope);return null;}
+                tag=r.etag;source="older-200";
+            }
+            // No persisted receipt capability: require current matching membership
+            // plus one fresh status for every message, even after a valid 304.
+            JSONArray messages=array(next,"messages");List<String> ids=new ArrayList<>();for(int i=0;i<messages.length();i++)ids.add(string(messages.getJSONObject(i),"id"));
+            JSONObject end=access(b,cookie,server,String.join(",",ids));if(!scope.proof.equals(string(end,"membershipProof"))){store.remove(scope);return null;}
+            JSONArray status=array(end,"statuses");if(status.length()!=messages.length()){store.remove(scope);return null;}Map<String,JSONObject> byId=new HashMap<>();
+            for(int i=0;i<status.length();i++){JSONObject s=status.getJSONObject(i);shape(s,"messageId receiptSummary","receiptToken");String id=string(s,"messageId");need(uuid(id)&&byId.put(id,s)==null);receiptSummary(object(s,"receiptSummary"));if(s.has("receiptToken"))need(MessengerHistoryCrypto.proof(string(s,"receiptToken")));}
+            JSONArray hydrated=new JSONArray();for(int i=0;i<messages.length();i++){JSONObject row=clone(messages.getJSONObject(i)),s=byId.get(string(row,"id"));if(s==null){store.remove(scope);return null;}boolean self=number(row,"authorId",1)==b.account;need(self!=s.has("receiptToken"));row.put("receiptSummary",receiptSummary(object(s,"receiptSummary")));if(!self)row.put("receiptToken",string(s,"receiptToken"));hydrated.put(row);}
+            if(!server.equals(session(b,cookie))){store.remove(scope);return null;}current(b,cookie);serial=serial(new JSONObject().put("schema",1).put("before",b.before).put("etag",tag).put("record",next));if(matched)store.touch(scope,()->current(b,cookie));else store.write(scope,serial,()->current(b,cookie));current(b,cookie);
+            JSONObject page=new JSONObject().put("messages",hydrated).put("serverCursor",next.get("cursor")).put("more",next.get("more"));if(bool(next,"more"))page.put("before",number(messages.getJSONObject(0),"messageSeq",1));return new Result(page,source,server,b);
+        }catch(Exception e){if(accessDenied(e)){if(scope!=null)store.remove(scope);else store.invalidateAll();}return null;}
+        finally{if(priorBytes!=null)Arrays.fill(priorBytes,(byte)0);if(serial!=null)Arrays.fill(serial,(byte)0);}
+    }
     Result read(){
         MessengerHistoryCrypto.Scope scope=null;byte[] priorBytes=null,serial=null;
-        try{Binding b=host.capture();String cookie=NativeProtocol.sessionCookie(host.cookie(b));need(cookie!=null);current(b,cookie);
+        try{Binding b=host.capture();if(b.before>0)return readOlder(b);String cookie=NativeProtocol.sessionCookie(host.cookie(b));need(cookie!=null);current(b,cookie);
             String server=session(b,cookie);JSONObject grant=access(b,cookie,server,"");need(array(grant,"statuses").length()==0);
             scope=new MessengerHistoryCrypto.Scope(b.origin,server,b.profile,b.account,b.channel,string(grant,"membershipProof"));
             current(b,cookie);priorBytes=store.read(scope);JSONObject next=null;String source="snapshot",ch="/channels/"+b.channel;
