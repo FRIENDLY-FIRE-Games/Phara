@@ -43,8 +43,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	adminCommand := len(args) == 3 && args[0] == "admin" && (args[1] == "init" || args[1] == "recover-totp")
 	directCommand:=len(args)==1&&args[0]=="voice-direct-authority"||len(args)==2&&args[0]=="voice-direct-plan"
-	if !adminCommand && !directCommand && (len(args) != 1 || (args[0] != "serve" && args[0] != "migrate")) {
-		return errors.New("usage: phara serve | phara migrate | phara check <readiness-url> | phara admin init <email> | phara admin recover-totp <email> | phara voice-direct-plan <permit> | phara voice-direct-authority")
+	seedCommand:=len(args)==1&&args[0]=="quiet-virgin-seed-provision"
+	if !adminCommand && !directCommand && !seedCommand && (len(args) != 1 || (args[0] != "serve" && args[0] != "migrate")) {
+		return errors.New("usage: phara serve | phara migrate | phara check <readiness-url> | phara admin init <email> | phara admin recover-totp <email> | phara voice-direct-plan <permit> | phara voice-direct-authority | phara quiet-virgin-seed-provision")
 	}
 
 	databaseURL := os.Getenv("DATABASE_URL")
@@ -68,6 +69,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if directCommand{return directOwnerCommand(ctx,accounts,args)}
+	if seedCommand{return provisionOwnerQuietSeed(ctx,accounts)}
 	if adminCommand {
 		return sendAdminLink(ctx, accounts, smtpConfig(), args[1], args[2])
 	}

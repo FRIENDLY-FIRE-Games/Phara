@@ -46,8 +46,8 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(args)==1&&args[0]=="voice-off-stage-probe"{return runVoiceOffStageProbe(ctx)}
-	if len(args) != 1 || (args[0] != "migrate" && args[0] != "serve" && args[0] != "voice-direct-membership") {
-		return errors.New("usage: phara-messenger migrate | serve | attachment-space-probe | voice-off-stage-probe | voice-direct-membership")
+	if len(args) != 1 || (args[0] != "migrate" && args[0] != "serve" && args[0] != "voice-direct-membership" && args[0] != "quiet-virgin-seed-provision") {
+		return errors.New("usage: phara-messenger migrate | serve | attachment-space-probe | voice-off-stage-probe | voice-direct-membership | quiet-virgin-seed-provision")
 	}
 	if args[0]=="serve" {if err:=messenger.ChannelMentionReviewStartupGuard(os.Getenv("PHARA_CHANNEL_MENTIONS_ENABLED"));err!=nil{return err}}
 	scope, err := platform.ScopeEnv()
@@ -61,6 +61,7 @@ func run(ctx context.Context, args []string) error {
 	ctx, closeRun := messengerRunLifetime(ctx, db.Close)
 	defer closeRun()
 	store := messenger.Store{DB: db, Scope: scope}
+	if args[0]=="quiet-virgin-seed-provision"{return provisionWriterQuietSeed(ctx,store)}
 	if args[0]=="voice-direct-membership"{if err=store.Ready(ctx);err!=nil{return err};return voiceDirectMembership(ctx,store)}
 	if args[0] == "migrate" {
 		return store.Migrate(ctx)
