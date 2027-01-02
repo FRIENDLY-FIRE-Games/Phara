@@ -1,4 +1,4 @@
-import { withIcon } from "./ui-icon.js";
+import { uiIcon, withIcon, type UIIcon } from "./ui-icon.js";
 // The calendar screen: the toolbar, loading, and every change that starts on the grid or the side panel.
 import type { CalendarCategories, CalendarRange, CalendarSession } from "./calendar-api.js";
 import { calendarHost } from "./calendar-host.js";
@@ -6,7 +6,6 @@ import { createCalendarSettle } from "./calendar-resolve.js";
 import { createCalendarSync } from "./calendar-sync.js";
 import { openCalendarCategory } from "./calendar-category.js";
 import { askCalendar, askCalendarScope, calendarMessage, type CalendarSend } from "./calendar-dialog.js";
-import { createCalendarDivider } from "./calendar-divider.js";
 import { setupCalendarDrag } from "./calendar-drag.js";
 import { openCalendarEditor, type CalendarEditorOptions } from "./calendar-editor.js";
 import { element, renderCalendarGrid } from "./calendar-grid.js";
@@ -14,10 +13,14 @@ import { arrangeCalendar, type CalendarEntry } from "./calendar-layout.js";
 import { movedSchedule, type CalendarSlot } from "./calendar-moves.js";
 import { renderCalendarPanel, type CalendarPanelActions, type CalendarPanelTab } from "./calendar-panel.js";
 import { dayDate, dayNumber, wallClock, type Schedule } from "./calendar-recurrence.js";
+import { setupPanelResize } from "./panel-resize.js";
 import { completionRequest, deleteRequest, scheduleRequest, type CalendarRequest } from "./calendar-requests.js";
 
 const DAY = 86_400_000;
-const month = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
+const oneDay = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+const days = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" });
+const MODES = [[1, "День"], [3, "3 дня"], [7, "Неделя"]] as const;
+const PANEL_KEY = "phara:calendar-panel-closed";
 const nothing = (): CalendarRange => ({ items: [], tasks: [], blocks: [] });
 const none = (): CalendarCategories => ({ categories: [], canCreateCommon: false });
 const at = (value?: string) => value ? Date.parse(value) : 0;
@@ -48,18 +51,45 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     const node = element("button", "", text);
     node.type = "button";
     node.addEventListener("click", action);
-    toolbar.append(node);
+    return node;
+  }
+  function iconButton(icon: UIIcon, label: string, action: () => void) {
+    const node = withIcon(button("", action), icon);
+    node.className = "icon-button";
+    node.title = label;
+    node.setAttribute("aria-label", label);
     return node;
   }
   function go(next: number, size = length) { drag.reset(); anchor = next; length = size; notice = ""; void load(); }
-  withIcon(button("", () => go(anchor - length)), "chevron-left").setAttribute("aria-label", "Назад");
-  button("Сегодня", () => go(dayNumber(today())));
-  withIcon(button("", () => go(anchor + length)), "chevron-right").setAttribute("aria-label", "Вперёд");
-  toolbar.append(heading);
-  const views = ([[1, "День"], [3, "3 дня"], [7, "Неделя"]] as const).map(([size, name]) => [size, button(name, () => go(anchor, size))] as const);
-  button("Новая задача", () => edit({}));
-  button("Без даты", () => root.toggleAttribute("data-panel-open")).className = "calendar-panel-toggle";
-  body.append(grid, createCalendarDivider(body), side);
+  const mode = element("details", "menu calendar-mode");
+  const modeName = element("summary", "");
+  const views = MODES.map(([size, name]) => [size, button(name, () => go(anchor, size))] as const);
+  mode.append(modeName, ...views.map(([, node]) => node));
+  const create = iconButton("plus", "Новая задача", () => edit({}));
+  create.classList.add("icon-button-primary");
+  // The panel with undated tasks stays open until it is closed; the choice is kept on the device.
+  const panelToggle = iconButton("tray", "Задачи без даты", () => showPanel(root.hasAttribute("data-panel-closed")));
+  panelToggle.classList.add("calendar-panel-toggle");
+  toolbar.append(heading, iconButton("chevron-left", "Назад", () => go(anchor - length)), iconButton("today", "Сегодня", () => go(dayNumber(today()))),
+    iconButton("chevron-right", "Вперёд", () => go(anchor + length)), mode, panelToggle, create);
+  const divider = element("div", "panel-resize calendar-divider");
+  divider.setAttribute("role", "separator");
+  divider.setAttribute("aria-label", "Размер панели задач без даты");
+  divider.title = "Потяните, чтобы изменить размер панели";
+  divider.tabIndex = 0;
+  const phone = matchMedia("(max-width: 720px)");
+  const panelSize = setupPanelResize(divider, side, () => phone.matches
+    ? { property: "--calendar-side-height", axis: "y", min: 144, max: () => innerHeight * .7 }
+    : { property: "--calendar-side", axis: "x", min: 220, max: () => Math.min(560, innerWidth * .5) }, "phara:calendar-panel-size");
+  function showPanel(open: boolean, save = true) {
+    root.toggleAttribute("data-panel-closed", !open);
+    panelToggle.setAttribute("aria-pressed", String(open));
+    if (save) try { open ? localStorage.removeItem(PANEL_KEY) : localStorage.setItem(PANEL_KEY, "1"); } catch { /* The choice works until the app restarts. */ }
+  }
+  let panelClosed = false;
+  try { panelClosed = localStorage.getItem(PANEL_KEY) === "1"; } catch { /* The panel opens by default. */ }
+  showPanel(!panelClosed, false);
+  body.append(grid, divider, side);
   root.replaceChildren(toolbar, status, body);
 
   // A week starts on Monday.
@@ -135,6 +165,7 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     create: slot => edit({ slot }),
     tab: value => { drag.reset(); tab = value; draw(); },
     add: group => edit(group),
+    close: () => { showPanel(false); panelToggle.focus(); },
     editCategory: category => { const bound = action(); if (bound.valid() && !drag.busy()) void openCalendarCategory({ category, canCreateCommon: known.canCreateCommon, send: bound.send, changed: bound.changed }); },
   };
 
@@ -143,15 +174,18 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
     redrawPending = false;
     if (!active) return;
     const visible = dates();
-    const { days, unscheduled } = arrangeCalendar(range, visible, zone);
+    const { days: shownDays, unscheduled } = arrangeCalendar(range, visible, zone);
     entries.clear();
-    for (const day of days) for (const entry of [...day.allDay, ...day.timed.map(segment => segment.entry)]) entries.set(entry.key, entry);
+    for (const day of shownDays) for (const entry of [...day.allDay, ...day.timed.map(segment => segment.entry)]) entries.set(entry.key, entry);
     for (const entry of unscheduled) entries.set(entry.key, { ...entry, schedule: {} });
     drawnDay = today();
-    heading.textContent = month.format(dayNumber(visible[0]) * DAY);
+    const first = dayNumber(visible[0]) * DAY, last = dayNumber(visible[visible.length - 1]) * DAY;
+    heading.textContent = first === last ? oneDay.format(first) : days.formatRange(first, last).replaceAll(/\.| г(?=[\s.]|$)/g, "");
     for (const [size, node] of views) node.setAttribute("aria-pressed", String(size === length));
+    modeName.replaceChildren(MODES.find(([size]) => size === length)![1], uiIcon("chevron-down"));
+    modeName.setAttribute("aria-label", `Вид: ${MODES.find(([size]) => size === length)![1]}`);
     status.textContent = message();
-    renderCalendarGrid(grid, days, zone, today(), actions);
+    renderCalendarGrid(grid, shownDays, zone, today(), actions);
     renderCalendarPanel(side, tab, unscheduled, known.categories, actions);
   }
 
@@ -200,6 +234,7 @@ export function mountCalendarView(root: HTMLElement, session: CalendarSession) {
       if (active === value) return;
       active = value;
       shown = "";
+      if (value) panelSize.setAccount(String(session.accountId?.() ?? "device"));
       // Opening the calendar asks again about changes left for later.
       if (value) { sync.retry(); void load(); } else close();
     },

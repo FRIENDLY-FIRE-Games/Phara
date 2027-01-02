@@ -32,6 +32,7 @@ import {BoardFailure,type Scope} from "./visual-board/structural-client.js";
 import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
 import { launcherRequested, consoleRequested, calendarRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { mountCalendarView } from "./calendar-view.js";
+import { setupMenus } from "./menu.js";
 import { setupOfflineCalendar } from "./calendar-offline.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
@@ -430,6 +431,7 @@ function refreshBoardRead(){
  const key=JSON.stringify(a);
  void boardRead.update({scope,key,comments:visualBoardCommentsEnabled,live:visualBoardLiveEnabled,rootCreate:visualBoardRootCreateEnabled,rootLabel:visualBoardRootLabelEnabled,rootDelete:visualBoardRootDeleteEnabled,connectorCreate:visualBoardConnectorCreateEnabled,connectorMutation:visualBoardConnectorMutationEnabled,connectorReanchor:visualBoardConnectorReanchorEnabled,childCreate:visualBoardChildCreateEnabled,leafReparent:visualBoardLeafReparentEnabled,leafGroup:visualBoardLeafGroupEnabled,leafUngroup:visualBoardLeafUngroupEnabled,leafInverse:visualBoardLeafInverseEnabled,history:visualBoardHistoryEnabled,valid:()=>visualBoardReadEnabled&&account.dataset.activeView==="board"&&!!spaceView?.role&&JSON.stringify(mountedAuthority(state))===key});
 }
+setupMenus();
 const calendar = mountCalendarView(document.querySelector<HTMLElement>("#calendar-view")!, {
   epoch: () => verifiedSession && confirmedAccount && !account.hidden ? sessionEpoch : undefined,
   accountId: () => confirmedAccount,
@@ -983,7 +985,7 @@ function applySpaceDetail(state:SpaceView,detail:SpaceDetail,preferredTeam="",wa
   state.detail=detail;state.role=detail.role;state.loaded=detail.role?id:undefined;state.settings=settings;
   workspace.space(detail.name);
   if(!warm){spaceNavigation.selected(detail.id);spaceNavigation.visited(detail.id);library.show(id,detail.role,state.email,state.accountId);if(tasksEnabled)tasks.setSpace(id,mountedAuthority(state));}
-  spaceAccess.textContent=detail.role?`Роль для документов · ${roleLabels[detail.role]}`:"Доступ к документам отсутствует.";spaceAccess.hidden=false;
+  spaceAccess.textContent=detail.role?`Роль для документов · ${roleLabels[detail.role]}`:"Доступ к документам отсутствует.";spaceAccess.hidden=Boolean(detail.role);
  refreshBoardRead();
   if(!settings){clearSpaceSettings();if(warm&&priorSettings&&account.dataset.activeView==="settings")workspace.open("overview");return;}
   if(!warm||!priorSettings){cliAccess.showSpace(id);spaceAudit.show(`/api/spaces/${id}/audit`);}

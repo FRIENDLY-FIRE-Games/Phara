@@ -122,7 +122,7 @@
             <section id="library" hidden>
               <div class="library-heading">
                 <h3 id="library-folder">Документы</h3>
-                <button id="library-tree-toggle" class="tree-toggle" type="button" aria-controls="library-tree-body" aria-expanded="true" aria-label="Свернуть дерево" title="Свернуть дерево"><span class="icon-chevron" aria-hidden="true"></span></button>
+                <button id="library-tree-toggle" class="icon-button" type="button" aria-controls="library-tree-body" aria-expanded="true" aria-label="Свернуть дерево" title="Свернуть дерево"><span class="icon icon-chevron-down" aria-hidden="true"></span></button>
               </div>
               <div id="library-tree-body">
                 <div id="library-tree-root-drop" hidden>Корень</div>
@@ -1057,11 +1057,11 @@
                  </dialog>
                  <article id="document-panel" hidden>
                   <div class="document-header">
-                    <button id="close-document" class="button-quiet" type="button"><span class="icon icon-back" aria-hidden="true"></span>К документам</button>
+                    <button id="close-document" class="icon-button" type="button" aria-label="К документам" title="К документам"><span class="icon icon-back" aria-hidden="true"></span></button>
                     <div class="document-actions">
                        <button id="publish-document" class="button-primary" type="button" hidden>Опубликовать</button>
-                       <details id="document-actions-menu" class="secondary-group">
-                         <summary>Действия</summary>
+                       <details id="document-actions-menu" class="menu">
+                         <summary class="icon-button" aria-label="Действия" title="Действия"><span class="icon icon-more" aria-hidden="true"></span></summary>
                          <button id="document-history-open" type="button" hidden>История версий</button>
                          <button id="document-mode" type="button" hidden></button>
                        </details>
